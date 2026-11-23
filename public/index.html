@@ -1,0 +1,19 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Inkboard</title>
+</head>
+<body>
+  <h1>Inkboard</h1>
+  <p id="msg">Loading…</p>
+  <script>
+    // Relative URL so it works under /inkboard/ on the server too
+    fetch('api/hello')
+      .then(r => r.json())
+      .then(d => { document.getElementById('msg').textContent = d.message; })
+      .catch(() => { document.getElementById('msg').textContent = 'Could not reach the API'; });
+  </script>
+</body>
+</html>
