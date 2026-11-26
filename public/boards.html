@@ -1,0 +1,127 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Boards · Inkboard</title>
+  <link rel="stylesheet" href="style.css">
+</head>
+<body>
+  <nav>
+    <a class="brand" href="./">Inkboard</a>
+    <a href="boards.html">Boards</a>
+  </nav>
+
+  <main>
+    <div class="list-header">
+      <h1>Boards</h1>
+      <input type="search" id="search" placeholder="Search boards">
+      <button class="primary" id="new-board">+ New board</button>
+    </div>
+    <p id="status" class="muted">Loading…</p>
+    <div class="cards" id="cards"></div>
+  </main>
+
+  <script>
+    // Relative URLs so this works behind the /inkboard/ proxy
+    const API = 'api/boards';
+    const cardsEl = document.getElementById('cards');
+    const statusEl = document.getElementById('status');
+    const searchEl = document.getElementById('search');
+    let boards = [];
+
+    async function api(url, options = {}) {
+      const res = await fetch(url, {
+        headers: { 'Content-Type': 'application/json' },
+        ...options
+      });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok) throw new Error(data.error || `Request failed (${res.status})`);
+      return data;
+    }
+
+    async function loadBoards() {
+      try {
+        boards = await api(API);
+        render();
+      } catch (err) {
+        statusEl.textContent = err.message;
+        statusEl.className = 'error';
+      }
+    }
+
+    function render() {
+      const q = searchEl.value.trim().toLowerCase();
+      const shown = boards.filter(b => b.title.toLowerCase().includes(q));
+
+      cardsEl.innerHTML = '';
+      statusEl.className = 'muted';
+      if (boards.length === 0) statusEl.textContent = 'No boards yet. Make one!';
+      else if (shown.length === 0) statusEl.textContent = 'No boards match your search.';
+      else statusEl.textContent = '';
+
+      for (const b of shown) {
+        const card = document.createElement('div');
+        card.className = 'card';
+
+        const h2 = document.createElement('h2');
+        const link = document.createElement('a');
+        link.href = `board.html?id=${b._id}`;
+        link.textContent = b.title; // textContent, not innerHTML, so titles can't inject HTML
+        h2.appendChild(link);
+
+        const edited = document.createElement('div');
+        edited.className = 'muted';
+        edited.textContent = 'Edited ' + new Date(b.updatedAt).toLocaleString();
+
+        const actions = document.createElement('div');
+        actions.className = 'actions';
+        const renameBtn = document.createElement('button');
+        renameBtn.textContent = 'Rename';
+        renameBtn.onclick = () => renameBoard(b);
+        const deleteBtn = document.createElement('button');
+        deleteBtn.textContent = 'Delete';
+        deleteBtn.className = 'danger';
+        deleteBtn.onclick = () => deleteBoard(b);
+        actions.append(renameBtn, deleteBtn);
+
+        card.append(h2, edited, actions);
+        cardsEl.appendChild(card);
+      }
+    }
+
+    async function renameBoard(b) {
+      const title = prompt('New title:', b.title);
+      if (title === null || title.trim() === '') return;
+      try {
+        await api(`${API}/${b._id}`, { method: 'PUT', body: JSON.stringify({ title: title.trim() }) });
+        loadBoards();
+      } catch (err) {
+        alert(err.message);
+      }
+    }
+
+    async function deleteBoard(b) {
+      if (!confirm(`Delete "${b.title}"? This can't be undone.`)) return;
+      try {
+        await api(`${API}/${b._id}`, { method: 'DELETE' });
+        loadBoards();
+      } catch (err) {
+        alert(err.message);
+      }
+    }
+
+    document.getElementById('new-board').onclick = async () => {
+      try {
+        const board = await api(API, { method: 'POST', body: JSON.stringify({ title: 'Untitled' }) });
+        location.href = `board.html?id=${board._id}`;
+      } catch (err) {
+        alert(err.message);
+      }
+    };
+
+    searchEl.addEventListener('input', render);
+    loadBoards();
+  </script>
+</body>
+</html>

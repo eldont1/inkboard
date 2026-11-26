@@ -4,10 +4,18 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>Inkboard</title>
+  <link rel="stylesheet" href="style.css">
 </head>
 <body>
-  <h1>Inkboard</h1>
-  <p id="msg">Loading…</p>
+  <nav>
+    <a class="brand" href="./">Inkboard</a>
+    <a href="boards.html">Boards</a>
+  </nav>
+  <main>
+    <h1>Inkboard</h1>
+    <p id="msg" class="muted">Loading…</p>
+    <p><a href="boards.html">Go to your boards →</a></p>
+  </main>
   <script>
     // Relative URL so it works under /inkboard/ on the server too
     fetch('api/hello')
