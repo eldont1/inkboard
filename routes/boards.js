@@ -5,6 +5,7 @@ const Board = require('../models/Board');
 const router = express.Router();
 
 // Reject bad ids before they reach Mongo (otherwise Mongoose throws a CastError).
+// allows for consistent and correct error messages if the id is garbage
 router.param('id', (req, res, next, id) => {
   if (!mongoose.isValidObjectId(id)) {
     return res.status(400).json({ error: 'Invalid board id' });
@@ -13,6 +14,7 @@ router.param('id', (req, res, next, id) => {
 });
 
 // Only copy the fields a client is allowed to set.
+// pass requests through function to protect against fields a user shouldn't mess with (and $ operators)
 function pickBoardFields(body) {
   const fields = {};
   if (body.title !== undefined) fields.title = body.title;
@@ -22,14 +24,17 @@ function pickBoardFields(body) {
 }
 
 // GET /api/boards: list without strokes so it loads fast
+// boards list page -- find() with no parameters gives all boards.
+// just the title, creation and update time. loading strokes would cost many times more
 router.get('/', async (req, res) => {
-  const boards = await Board.find()
+  const boards = await Board.find() // starts a query, .select and .sort build on it, then runs the query at 'await'
     .select('title createdAt updatedAt')
-    .sort({ updatedAt: -1 });
-  res.json(boards);
+    .sort({ updatedAt: -1 }); // descending -- newest first
+  res.json(boards); // convert boards array to JSON
 });
 
 // GET /api/boards/:id: one full board
+// strokes and text included -- this is a single board.
 router.get('/:id', async (req, res) => {
   const board = await Board.findById(req.params.id);
   if (!board) return res.status(404).json({ error: 'Board not found' });
