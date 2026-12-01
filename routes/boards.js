@@ -43,27 +43,21 @@ router.get('/:id', async (req, res) => {
 
 // POST /api/boards: create a board
 router.post('/', async (req, res) => {
-  try {
-    const board = await Board.create(pickBoardFields(req.body || {}));
-    res.status(201).json(board);
-  } catch (err) {
-    res.status(400).json({ error: err.message });
-  }
+  const board = await Board.create(pickBoardFields(req.body || {}));
+  res.status(201).json(board);
 });
 
 // PUT /api/boards/:id: update title, strokes and/or texts (used by Save)
 router.put('/:id', async (req, res) => {
-  try {
-    const board = await Board.findByIdAndUpdate(
-      req.params.id,
-      pickBoardFields(req.body || {}),
-      { returnDocument: 'after', runValidators: true }
-    );
-    if (!board) return res.status(404).json({ error: 'Board not found' });
-    res.json(board);
-  } catch (err) {
-    res.status(400).json({ error: err.message });
-  }
+  const board = await Board.findByIdAndUpdate(
+    req.params.id,
+    pickBoardFields(req.body || {}),
+    { returnDocument: 'after', runValidators: true }
+  );
+  // looks like replaceable error handling, but a missing board returns null and doesn't throw, 
+  // so this route still needs to handle it.
+  if (!board) return res.status(404).json({ error: 'Board not found' });
+  res.json(board);
 });
 
 // DELETE /api/boards/:id

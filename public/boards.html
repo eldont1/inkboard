@@ -30,6 +30,8 @@
     const searchEl = document.getElementById('search');
     let boards = [];
 
+    // every call to the server needs the same first steps
+    // send the request, parse the JSON, check for errors
     async function api(url, options = {}) {
       const res = await fetch(url, {
         headers: { 'Content-Type': 'application/json' },

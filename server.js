@@ -24,9 +24,9 @@ app.use('/api', (req, res) => {
   res.status(404).json({ error: 'Not found' });
 });
 
-// Express needs all 4 params to treat this as an error handler
+// express needs all 4 params to treat this as an error handler
 app.use((err, _req, res, _next) => {
-  
+
   // Client mistakes: bad data
   if (err.name === 'ValidationError' || err.name === 'CastError') {
     return res.status(400).json({ error: err.message });
