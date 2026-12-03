@@ -24,9 +24,12 @@
   </main>
 
   <script>
+    // get the id from the URL
     const id = new URLSearchParams(location.search).get('id');
+    // route
     const API = `api/boards/${id}`;
 
+    // elements and context
     const canvas = document.getElementById('canvas');
     const ctx = canvas.getContext('2d');
     const titleEl = document.getElementById('title');
@@ -36,10 +39,12 @@
     const statusEl = document.getElementById('status');
     const saveBtn = document.getElementById('save');
 
+    // editor's memory
     let strokes = [];        // everything drawn on this board
     let texts = [];          // text boxes (Week 9), kept so Save doesn't wipe them
     let current = null;      // the stroke being drawn right now
     let dirty = false;       // unsaved changes?
+    let changes = 0;         // count changes so strokes made during a save are saved
 
     function setStatus(msg, isError = false) {
       statusEl.textContent = msg;
@@ -47,6 +52,7 @@
     }
 
     function markDirty() {
+      changes++;
       dirty = true;
       setStatus('Unsaved changes');
     }
@@ -56,26 +62,32 @@
     // The canvas is always 1600x1000 internally, but CSS shrinks it to fit the screen.
     // Convert a pointer position into canvas coordinates so saved points line up on any screen.
     function toCanvasPoint(e) {
+      // where the canvas is right now, in window coordinates
       const rect = canvas.getBoundingClientRect();
       return [
         Math.round((e.clientX - rect.left) * canvas.width / rect.width),
         Math.round((e.clientY - rect.top) * canvas.height / rect.height)
-      ];
+      ]; // scale the canvas -- boards come back consistently across different screens
     }
 
+    // take a stroke object and convert to pixels
     function drawStroke(s) {
+      // don't draw empty strokes
       if (s.points.length === 0) return;
+
+      // update editor context with draw settings
       ctx.strokeStyle = s.color;
       ctx.fillStyle = s.color;
       ctx.lineWidth = s.width;
-      ctx.lineCap = 'round';
-      ctx.lineJoin = 'round';
+      ctx.lineCap = 'round'; // round stop, not flat
+      ctx.lineJoin = 'round'; // round corners for smooth line
 
+      // draw a single point
       if (s.points.length === 1) {
         // A single tap: draw a dot
-        const [x, y] = s.points[0];
-        ctx.beginPath();
-        ctx.arc(x, y, s.width / 2, 0, Math.PI * 2);
+        const [x, y] = s.points[0]; // establish coordinates before draw
+        ctx.beginPath(); // start draw
+        ctx.arc(x, y, s.width / 2, 0, Math.PI * 2); //
         ctx.fill();
         return;
       }
@@ -87,11 +99,13 @@
       ctx.stroke();
     }
 
+    // redraw the picture from the data
     function redraw() {
-      ctx.clearRect(0, 0, canvas.width, canvas.height);
-      for (const s of strokes) drawStroke(s);
+      ctx.clearRect(0, 0, canvas.width, canvas.height); // wipe the board
+      for (const s of strokes) drawStroke(s); // redraw the strokes
     }
 
+    // start a stroke -- right and middle click also draw
     canvas.addEventListener('pointerdown', e => {
       canvas.setPointerCapture(e.pointerId); // keep getting events even if the pointer leaves the canvas
       current = {
@@ -104,14 +118,15 @@
       drawStroke(current);
     });
 
+    // add points, draw newest segments
     canvas.addEventListener('pointermove', e => {
-      if (!current) return;
+      if (!current) return; // only draw while the pen is down
       const [x, y] = toCanvasPoint(e);
       const last = current.points[current.points.length - 1];
       if (last[0] === x && last[1] === y) return; // skip duplicate points to keep boards small
       current.points.push([x, y]);
 
-      // Draw only the newest segment instead of redrawing the whole board
+      // draw only the newest segment instead of redrawing the whole board
       ctx.strokeStyle = current.color;
       ctx.lineWidth = current.width;
       ctx.lineCap = 'round';
@@ -122,6 +137,7 @@
       ctx.stroke();
     });
 
+    // pen up, mark unsaved changes and no current stroke
     function endStroke() {
       if (!current) return;
       current = null;
@@ -130,21 +146,30 @@
     canvas.addEventListener('pointerup', endStroke);
     canvas.addEventListener('pointercancel', endStroke);
 
+    // dynamic text change for brush size slider
     sizeEl.addEventListener('input', () => { sizeLabel.textContent = sizeEl.value; });
+    // listen for changes, mark unsaved (dirty)
     titleEl.addEventListener('input', markDirty);
 
     // ---------- Load and save ----------
+    // TODO (Week 9): loadBoard and saveBoard repeat the fetch/res.ok/data.error logic
+    // from the api() helper in boards.html. Move api() into a shared public/api.js,
+    // load it with <script src="api.js"></script> on every page, and use it here.
 
+    // server to screen
     async function loadBoard() {
       if (!id) {
+        // no id
         setStatus('No board id in the URL.', true);
         saveBtn.disabled = true;
         return;
       }
       try {
-        const res = await fetch(API);
-        const data = await res.json();
+        const res = await fetch(API); // GET /api/board/:id -- the board
+        const data = await res.json(); // JSON board
+        // check res status and show if not OK
         if (!res.ok) throw new Error(data.error || 'Could not load board');
+        // fill the page with the response data (the board)
         titleEl.value = data.title;
         document.title = `${data.title} · Inkboard`;
         strokes = data.strokes;
@@ -157,21 +182,27 @@
       }
     }
 
+    // screen to server
     async function saveBoard() {
-      const title = titleEl.value.trim() || 'Untitled';
-      saveBtn.disabled = true;
-      setStatus('Saving…');
+      const title = titleEl.value.trim() || 'Untitled'; // blank title becomes untitled
+      saveBtn.disabled = true; // prevent sending multiple saves
+      setStatus('Saving…'); // show status
+      const changesAtSend = changes;
       try {
+        // PUT the whole board
         const res = await fetch(API, {
           method: 'PUT',
           headers: { 'Content-Type': 'application/json' },
           body: JSON.stringify({ title, strokes, texts })
         });
+        // the data -- JSON from the response, or empty if invalid by catch()
         const data = await res.json().catch(() => ({}));
+        // show errors
         if (!res.ok) throw new Error(data.error || `Save failed (${res.status})`);
         titleEl.value = data.title;
         document.title = `${data.title} · Inkboard`;
-        dirty = false;
+        if (changes === changesAtSend) { dirty = false; setStatus('Saved ' + new Date().toLocaleTimeString()); }
+        else setStatus('Unsaved changes');
         setStatus('Saved ' + new Date().toLocaleTimeString());
       } catch (err) {
         setStatus(err.message, true);
@@ -184,7 +215,7 @@
 
     // Ctrl+S / Cmd+S saves
     document.addEventListener('keydown', e => {
-      if ((e.ctrlKey || e.metaKey) && e.key === 's') {
+      if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 's') {
         e.preventDefault();
         saveBoard();
       }

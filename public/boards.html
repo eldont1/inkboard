@@ -35,9 +35,10 @@
     async function api(url, options = {}) {
       const res = await fetch(url, {
         headers: { 'Content-Type': 'application/json' },
-        ...options
+        ...options // spread syntax -- defaults, then overwrite with spread from options
       });
-      const data = await res.json().catch(() => ({}));
+      const data = await res.json().catch(() => ({})); // read response body and parse as JSON. .catch() substitutes an empty object if the body isn't JSON, so the parse doesn't crash.
+      // fetch doesn't reject on HTTP errors, so check the status and throw if status not OK
       if (!res.ok) throw new Error(data.error || `Request failed (${res.status})`);
       return data;
     }
@@ -53,10 +54,14 @@
     }
 
     function render() {
+      // search query -- a string of whatever's in the box, trimmed and lowercase
       const q = searchEl.value.trim().toLowerCase();
+      // show the searched boards
       const shown = boards.filter(b => b.title.toLowerCase().includes(q));
 
+      // empty the old cards
       cardsEl.innerHTML = '';
+      // reset style
       statusEl.className = 'muted';
       if (boards.length === 0) statusEl.textContent = 'No boards yet. Make one!';
       else if (shown.length === 0) statusEl.textContent = 'No boards match your search.';

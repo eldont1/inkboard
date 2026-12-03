@@ -26,6 +26,7 @@ Eldon Pouliot
 - Add, edit and delete calendar events, and view them in a month view
 - Link a board, to-do or event to another one, and click a link to jump to it
 - Search boards, to-dos and events by title
+- Write math on a board with LaTeX: a math text box (`kind: 'math'` on the text schema) rendered with KaTeX or MathJax in an HTML layer over the canvas. Build after plain text boxes work.
 
 ★ = can't work without, so I build these first.
 
