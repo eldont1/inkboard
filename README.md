@@ -65,7 +65,7 @@ All collections use `{ timestamps: true }` so they get `createdAt` and `updatedA
 **todos**
 - `title` (String, **required**)
 - `done` (Boolean, default false)
-- `dueDate` (Date, optional)
+- `dueDate` (String, optional)
 - `notes` (String)
 
 **events**

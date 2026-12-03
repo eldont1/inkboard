@@ -16,8 +16,10 @@ app.get('/api/hello', (req, res) => {
   res.json({ message: 'hello from Inkboard' });
 });
 
-// load boards.js route and get the router it exports to attatch the /api/boards path
+// load boards.js route and get the router it exports to attach the /api/boards path
 app.use('/api/boards', require('./routes/boards'));
+// load todos.js route and get the router it exports to attach the /api/todos path
+app.use('/api/todos', require('./routes/todos'));
 
 // Any other /api route is a 404 in JSON, not an HTML page
 app.use('/api', (req, res) => {

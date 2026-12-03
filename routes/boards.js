@@ -49,9 +49,14 @@ router.post('/', async (req, res) => {
 
 // PUT /api/boards/:id: update title, strokes and/or texts (used by Save)
 router.put('/:id', async (req, res) => {
+  const fields = pickBoardFields(req.body || {});
+  // check if request actually contains valid fields to make updates
+  if (Object.keys(fields).length === 0) {
+    return res.status(400).json({ error: 'No fields to update' });
+  }
   const board = await Board.findByIdAndUpdate(
     req.params.id,
-    pickBoardFields(req.body || {}),
+    fields,
     { returnDocument: 'after', runValidators: true }
   );
   // looks like replaceable error handling, but a missing board returns null and doesn't throw, 
