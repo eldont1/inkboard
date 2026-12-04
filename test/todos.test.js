@@ -149,3 +149,94 @@ test('a to-do that does not exist gets 404', async (t) => {
     assert.equal(data.error, 'Todo not found');
   });
 });
+
+// ---------------------- OUTSIDE THE BOX ---------------------------------------
+// promises the code makes implicitly, not just its if statements
+
+// pickTodoFields only copies fields that were sent (!== undefined)
+test('a partial update leaves the other fields alone', async () => {
+  const todo = await createTodo({ title: 'Partial', notes: 'keep me', dueDate: '2026-12-05' });
+
+  const { status, data } = await request('PUT', `/todos/${todo._id}`, { done: true });
+  assert.equal(status, 200);
+  assert.equal(data.done, true);
+  assert.equal(data.title, 'Partial');
+  assert.equal(data.notes, 'keep me');
+  assert.equal(data.dueDate, '2026-12-05');
+});
+
+// pickTodoFields is an allowlist: everything else in the body is dropped
+test('clients cannot set fields they should not', async (t) => {
+  await t.test('POST ignores _id and createdAt', async () => {
+    const fakeId = '000000000000000000000001';
+    const { status, data } = await request('POST', '/todos', {
+      title: 'Sneaky', _id: fakeId, createdAt: '2000-01-01T00:00:00.000Z'
+    });
+    if (data._id) created.push(data._id);
+    assert.equal(status, 201);
+    assert.notEqual(data._id, fakeId, 'the server should choose the id');
+    assert.notEqual(new Date(data.createdAt).getFullYear(), 2000, 'createdAt should be now, not backdated');
+  });
+
+  await t.test('PUT ignores $ update operators', async () => {
+    const todo = await createTodo({ title: 'Do not unset me' });
+    const { status, data } = await request('PUT', `/todos/${todo._id}`, { $unset: { title: 1 } });
+    // nothing allowed was sent, so it's an empty update
+    assert.equal(status, 400);
+    assert.equal(data.error, 'No fields to update');
+
+    const reloaded = await request('GET', `/todos/${todo._id}`);
+    assert.equal(reloaded.data.title, 'Do not unset me');
+  });
+});
+
+// "no due date" is null, and null must get through pickTodoFields and the match rule
+test('a due date can be cleared with null', async () => {
+  const todo = await createTodo({ title: 'Clear my date', dueDate: '2026-12-05' });
+
+  const { status, data } = await request('PUT', `/todos/${todo._id}`, { dueDate: null });
+  assert.equal(status, 200);
+  assert.equal(data.dueDate, null);
+});
+
+// Mongoose converts values it can, and rejects ones it can't (CastError -> 400)
+test('done is converted to a boolean, or rejected', async (t) => {
+  await t.test("the text 'true' becomes the boolean true", async () => {
+    const todo = await createTodo({ title: 'Cast me' });
+    const { status, data } = await request('PUT', `/todos/${todo._id}`, { done: 'true' });
+    assert.equal(status, 200);
+    assert.equal(data.done, true); // strict: the boolean, not the string
+  });
+
+  await t.test("'banana' is rejected", async () => {
+    const todo = await createTodo({ title: 'Cast me too' });
+    const { status, data } = await request('PUT', `/todos/${todo._id}`, { done: 'banana' });
+    assert.equal(status, 400);
+    assert.ok(data.error);
+  });
+});
+
+// trim runs before required, so spaces-only counts as empty
+test('titles are trimmed', async (t) => {
+  await t.test('outer spaces are removed', async () => {
+    const todo = await createTodo({ title: '  Lab 8  ' });
+    assert.equal(todo.title, 'Lab 8');
+  });
+
+  await t.test('a spaces-only title is rejected', async () => {
+    const { status, data } = await request('POST', '/todos', { title: '     ' });
+    if (data._id) created.push(data._id);
+    assert.equal(status, 400);
+    assert.ok(data.error);
+  });
+});
+
+// KNOWN LIMITATION, on purpose: the schema checks the date's shape, not the calendar.
+// If real date checking is ever added, this test should flip to expect 400.
+test('known limit: an impossible date with the right shape is accepted', async () => {
+  const { status, data } = await request('POST', '/todos', { title: 'Month 13', dueDate: '2026-13-45' });
+  if (data._id) created.push(data._id);
+  assert.equal(status, 201);
+  assert.equal(data.dueDate, '2026-13-45');
+});
+
