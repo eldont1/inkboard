@@ -153,9 +153,6 @@
     titleEl.addEventListener('input', markDirty);
 
     // ---------- Load and save ----------
-    // TODO (Week 9): loadBoard and saveBoard repeat the fetch/res.ok/data.error logic
-    // from the api() helper in boards.html. Move api() into a shared public/api.js,
-    // load it with <script src="api.js"></script> on every page, and use it here.
 
     // server to screen
     async function loadBoard() {
@@ -190,7 +187,7 @@
         // PUT the data -- api() handles errors
         const data = await api(API, {
           method: 'PUT', 
-          body: JSON.stringify({ title, strokes, text });
+          body: JSON.stringify({ title, strokes, texts })
         })
         titleEl.value = data.title;
         document.title = `${data.title} · Inkboard`;
