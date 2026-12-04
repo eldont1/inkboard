@@ -23,6 +23,7 @@
     <canvas id="canvas" width="1600" height="1000"></canvas>
   </main>
 
+  <script src="api.js"></script>
   <script>
     // get the id from the URL
     const id = new URLSearchParams(location.search).get('id');
@@ -165,10 +166,7 @@
         return;
       }
       try {
-        const res = await fetch(API); // GET /api/board/:id -- the board
-        const data = await res.json(); // JSON board
-        // check res status and show if not OK
-        if (!res.ok) throw new Error(data.error || 'Could not load board');
+        const data = await api(API); // JSON board
         // fill the page with the response data (the board)
         titleEl.value = data.title;
         document.title = `${data.title} · Inkboard`;
@@ -189,21 +187,15 @@
       setStatus('Saving…'); // show status
       const changesAtSend = changes;
       try {
-        // PUT the whole board
-        const res = await fetch(API, {
-          method: 'PUT',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({ title, strokes, texts })
-        });
-        // the data -- JSON from the response, or empty if invalid by catch()
-        const data = await res.json().catch(() => ({}));
-        // show errors
-        if (!res.ok) throw new Error(data.error || `Save failed (${res.status})`);
+        // PUT the data -- api() handles errors
+        const data = await api(API, {
+          method: 'PUT', 
+          body: JSON.stringify({ title, strokes, text });
+        })
         titleEl.value = data.title;
         document.title = `${data.title} · Inkboard`;
         if (changes === changesAtSend) { dirty = false; setStatus('Saved ' + new Date().toLocaleTimeString()); }
         else setStatus('Unsaved changes');
-        setStatus('Saved ' + new Date().toLocaleTimeString());
       } catch (err) {
         setStatus(err.message, true);
       } finally {
