@@ -6,8 +6,8 @@ const BASE = process.env.TEST_URL || 'http://localhost:3001/api';
 // like the api function in boards.html
 async function request(method, path, body) {
   const res = await fetch(BASE + path, {
-    method: method, 
-    headers: { 'Content-Type': 'application/json' }, 
+    method: method,
+    headers: { 'Content-Type': 'application/json' },
     body: body === undefined ? undefined : JSON.stringify(body)
   });
   const data = await res.json().catch(() => ({}));
@@ -39,7 +39,7 @@ test('creating a todo without a title is rejected', async () => {
 });
 
 test('creating a todo with a well formed due date passes', async () => {
-  const { status, data } = await request('POST', '/todos', { title: 'TestDate', dueDate: '2026-12-05'});
+  const { status, data } = await request('POST', '/todos', { title: 'TestDate', dueDate: '2026-12-05' });
   if (data._id) created.push(data._id);
   assert.equal(status, 201);
   assert.equal(data.dueDate, '2026-12-05'); // stored exactly as sent
@@ -96,4 +96,56 @@ test('updating a to-do to a badly formatted due date is rejected', async () => {
 
   const reloaded = await request('GET', `/todos/${todo._id}`);
   assert.equal(reloaded.data.dueDate, '2026-12-05');
+});
+
+// router.param checks every :id route, so one parent test covers all three.
+// Each subtest is reported on its own line, and one failing doesn't stop the others.
+test('an invalid id is rejected (400)', async (t) => {
+  await t.test('GET', async () => {
+    const { status, data } = await request('GET', '/todos/hello');
+    assert.equal(status, 400);
+    assert.equal(data.error, 'Invalid todo id');
+  });
+
+  await t.test('PUT', async () => {
+    // send a real field, or the empty-PUT check answers 400 for a different reason
+    const { status, data } = await request('PUT', '/todos/hello', { title: 'x' });
+    assert.equal(status, 400);
+    assert.equal(data.error, 'Invalid todo id');
+  });
+
+  await t.test('DELETE', async () => {
+    const { status, data } = await request('DELETE', '/todos/hello');
+    assert.equal(status, 400);
+    assert.equal(data.error, 'Invalid todo id');
+  });
+});
+
+// each route has its OWN null check, so each one gets its own subtest
+test('a to-do that does not exist gets 404', async (t) => {
+  // setup, shared by all three subtests: a real id that no longer points at anything
+  const todo = await createTodo({ title: 'ID Test' });
+  const todoid = todo._id;
+  const del = await request('DELETE', `/todos/${todoid}`);
+  assert.equal(del.status, 200, 'setup failed: could not delete the to-do');
+
+  await t.test('GET', async () => {
+    const { status, data } = await request('GET', `/todos/${todoid}`);
+    assert.equal(status, 404);
+    assert.equal(data.error, 'Todo not found');
+  });
+
+  await t.test('PUT', async () => {
+    // a real field again, so the request gets past the empty-PUT check to the lookup
+    const { status, data } = await request('PUT', `/todos/${todoid}`, { title: 'x' });
+    assert.equal(status, 404);
+    assert.equal(data.error, 'Todo not found');
+  });
+
+  await t.test('DELETE', async () => {
+    // deleting twice: the second time, there's nothing left to delete
+    const { status, data } = await request('DELETE', `/todos/${todoid}`);
+    assert.equal(status, 404);
+    assert.equal(data.error, 'Todo not found');
+  });
 });
