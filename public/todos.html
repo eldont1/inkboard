@@ -1,0 +1,338 @@
+<!doctype html>
+<html lang="en">
+
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>To-dos · Inkboard</title>
+  <link rel="stylesheet" href="style.css">
+</head>
+
+<body>
+  <nav>
+    <a class="brand" href="./">Inkboard</a>
+    <a href="boards.html">Boards</a>
+    <a href="todos.html">To-dos</a>
+  </nav>
+
+  <main class="todos-layout">
+
+    <!-- 1 + 2. The list side: add form, filter, status, and the list itself -->
+    <section class="list-area">
+      <h1>To-dos</h1>
+
+      <!-- A real form: Enter submits, and "required" blocks a blank title.
+           The labels are visually hidden (the placeholder isn't a label),
+           but screen readers still announce them. -->
+      <form id="add-form" class="add-form">
+        <label for="new-title" class="visually-hidden">New to-do</label>
+        <input type="text" id="new-title" placeholder="Add a to-do…" required autocomplete="off">
+        <label for="new-due" class="visually-hidden">Due date (optional)</label>
+        <input type="date" id="new-due">
+        <button type="submit" class="primary">Add</button>
+      </form>
+
+      <!-- type="button" so these never submit anything.
+           data-filter says which filter each one sets. -->
+      <div class="filters" role="group" aria-label="Show">
+        <button type="button" class="filter active" data-filter="all" aria-pressed="true">All</button>
+        <button type="button" class="filter" data-filter="open" aria-pressed="false">Open</button>
+        <button type="button" class="filter" data-filter="done" aria-pressed="false">Done</button>
+      </div>
+
+      <p id="status" class="muted">Loading…</p>
+
+      <!-- Empty: the page script builds one <li> per to-do. Each row looks like:
+
+           <li class="todo-row" data-id="6745a1c3...">        (+ "done" / "selected")
+             <input type="checkbox" class="todo-check" aria-label="Done">
+             <button type="button" class="todo-open">          (opens the panel)
+               <span class="todo-title">finish Lab 8</span>
+               <span class="todo-due">Fri, Dec 5</span>      (+ "today" / "overdue")
+             </button>
+           </li>
+      -->
+      <ul id="todo-list" class="todo-list"></ul>
+    </section>
+
+    <!-- Dims the list behind the panel. CSS only shows it on narrow screens
+         while the panel is open, so the script only needs a click listener. -->
+    <div id="backdrop" class="backdrop"></div>
+
+    <!-- 3. The side panel. Starts hidden; the script shows it with panel.hidden = false. -->
+    <aside id="panel" class="panel" hidden aria-labelledby="panel-heading">
+      <!-- A form, so Enter in the title saves and "required" applies.
+           Only Save is type="submit"; × and Delete are type="button",
+           or clicking them would ALSO submit (save) the form. -->
+      <form id="edit-form">
+        <div class="panel-header">
+          <h2 id="panel-heading">Edit to-do</h2>
+          <button type="button" id="close-panel" class="icon-btn" aria-label="Close">×</button>
+        </div>
+
+        <label for="edit-title">Title</label>
+        <input type="text" id="edit-title" required autocomplete="off">
+
+        <label for="edit-due">Due date</label>
+        <input type="date" id="edit-due">
+
+        <label for="edit-notes">Notes</label>
+        <textarea id="edit-notes" rows="6"></textarea>
+
+        <!-- The done checkbox is NOT here on purpose: it stays on the list row,
+             and Save only sends title, dueDate and notes. -->
+
+        <p id="panel-status" class="muted"></p>
+
+        <div class="panel-actions">
+          <button type="submit" class="primary">Save</button>
+          <button type="button" id="delete" class="danger">Delete</button>
+        </div>
+
+        <!-- Week 10: "Linked items" goes here -->
+      </form>
+    </aside>
+  </main>
+
+  <!-- 4. The unsaved-changes prompt. method="dialog" means any button closes it,
+       and the clicked button's value ends up in dialog.returnValue.
+       Escape also closes it, with an empty returnValue (treat as cancel). -->
+  <dialog id="unsaved-dialog">
+    <form method="dialog">
+      <p>You have unsaved changes to this to-do.</p>
+      <div class="dialog-actions">
+        <button value="save" class="primary">Save</button>
+        <button value="discard">Discard</button>
+        <button value="cancel">Cancel</button>
+      </div>
+    </form>
+  </dialog>
+
+  <script src="api.js"></script>
+  <script>
+    const API = 'api/todos';
+    const listEl = document.getElementById('todo-list'); // the whole list -- not individual todos
+    const statusEl = document.getElementById('status');
+    const filterBtns = document.querySelectorAll('.filter'); // list of filter buttons
+    const addForm = document.getElementById('add-form');
+    const titleInput = document.getElementById('new-title');
+    const dueInput = document.getElementById('new-due');
+    let filter = 'all';
+    let openTodo = null;
+    let todos = [];
+
+    async function loadTodos() {
+      try {
+        todos = await api(API);
+        render();
+      } catch (err) {
+        statusEl.textContent = err.message;
+        statusEl.className = 'error';
+      }
+    }
+
+    function render() {
+      // filter, then sort
+      const shown = todos.filter(t => {
+        if (filter === 'open') return !t.done;
+        if (filter === 'done') return t.done;
+        return true;
+      }).sort((a, b) => {
+        // browser calls this on todo pairs, return which goes first
+        console.log('compare', a.title, '|', b.title);
+        if (!a.dueDate && b.dueDate) return 1;
+        if (a.dueDate && !b.dueDate) return -1;
+        return (a.dueDate || '').localeCompare(b.dueDate || '');
+      });
+
+      // clear the old rows
+      listEl.innerHTML = '';
+
+      // set the status message and style
+      statusEl.className = 'muted';
+      if (todos.length === 0) statusEl.textContent = 'No to-dos yet. Add one above.';
+      else if (shown.length === 0) statusEl.textContent = filter === 'open' ? 'No open to-dos.' : 'No finished to-dos.';
+      else statusEl.textContent = '';
+
+      // loop and build each row
+      const today = todayString(); // build once, not once per row
+      for (const t of shown) {
+        // create a list element, update class name and id
+        const li = document.createElement('li');
+        li.className = 'todo-row';
+        li.dataset.id = t._id;
+
+        // 2
+        if (t.done) li.classList.add('done');
+        if (openTodo && openTodo._id === t._id) li.classList.add('selected');
+
+        // 3
+        const checkbox = document.createElement('input');
+        checkbox.type = 'checkbox';
+        checkbox.className = 'todo-check';
+        checkbox.checked = t.done;
+        // aria-label via setAttribute -- accessibility feature. no suitable visible text.
+        checkbox.setAttribute('aria-label', `Mark "${t.title}" done`);
+
+        // 4
+        const button = document.createElement('button');
+        button.type = 'button';
+        button.className = 'todo-open';
+
+        // 5 
+        const title = document.createElement('span');
+        title.className = 'todo-title';
+        title.textContent = t.title; // textcontent, not innerHTML
+        button.appendChild(title);
+
+        // undated todos skip this block entirely
+        if (t.dueDate) {
+          const due = document.createElement('span');
+          due.className = 'todo-due';
+          due.textContent = formatDate(t.dueDate);
+          if (t.dueDate === today) due.classList.add('today');
+          if (t.dueDate < today && !t.done) due.classList.add('overdue');
+          button.appendChild(due);
+        }
+
+        // 6
+        li.append(checkbox, button);
+        listEl.appendChild(li);
+      }
+    }
+
+    // add form listener
+    addForm.addEventListener('submit', async e => {
+      e.preventDefault(); // stop page reload
+      const title = titleInput.value.trim();
+      if (title === '') return;
+      const dueDate = dueInput.value || null; // empty due date gives '', which the schema would reject. null means 'no date'
+      try {
+        const todo = await api(API, { method: 'POST', body: JSON.stringify({ title, dueDate }) });
+        todos.push(todo);
+        render();
+        addForm.reset(); // clear inputs, empty every field at once
+        titleInput.focus(); // move keyboard cursor into title box, ready for next to-do
+      } catch (err) {
+        statusEl.textContent = err.message;
+        statusEl.className = 'error';
+      }
+    });
+
+    for (const btn of filterBtns) {
+      btn.addEventListener('click', () => {
+        filter = btn.dataset.filter; // set the filter
+
+        //update all three buttons
+        for (const b of filterBtns) {
+          b.classList.toggle('active', b === btn);
+          b.setAttribute('aria-pressed', b === btn);
+        }
+
+        render();
+      });
+    }
+
+    // todo checkbox listener
+    // 'change', not 'click' because it accepts keyboard inputs as well (space key to check the box)
+    listEl.addEventListener('change', async e => {
+      if (!e.target.matches('.todo-check')) return; // make sure the input came from a checkbox
+      // find which todo it was
+      const id = e.target.closest('li').dataset.id; // walks up from the checkbox to its row
+      const done = e.target.checked;
+      try {
+        // update the done status
+        const updated = await api(`${API}/${id}`, { method: 'PUT', body: JSON.stringify({ done }) });
+        // update the array, then render
+        todos = todos.map(t => t._id === id ? updated : t);
+        render();
+      } catch (err) {
+        e.target.checked = !done;
+        statusEl.textContent = err.message;
+        statusEl.className = 'error';
+      }
+    });
+
+    const panelEl = document.getElementById('panel');
+    const editTitleEl = document.getElementById('edit-title');
+    const editDueEl = document.getElementById('edit-due');
+    const editNotesEl = document.getElementById('edit-notes');
+    const panelStatusEl = document.getElementById('panel-status');
+    const closePanelEl = document.getElementById('close-panel');
+    const editFormEl = document.getElementById('edit-form');
+
+    // open the todo editor side panel
+    function openPanel(todo) {
+      // set the open todo to the current selected
+      openTodo = todo;
+      // fill in the fields that have data
+      editTitleEl.value = todo.title;
+      editDueEl.value = todo.dueDate ?? ''; // optional
+      editNotesEl.value = todo.notes ?? ''; // optional
+
+      panelStatusEl.textContent = ''; // clear panel status
+      panelEl.hidden = false; // show panel
+
+      render();
+      editTitleEl.focus(); // put cursor in the title field
+    }
+
+    // close the todo editor side panel
+    function closePanel() {
+      panelEl.hidden = true; // hide panel
+      openTodo = null; // unselect current todo
+      render();
+    }
+
+    // A 'click' listener on listEl, the same delegation idea as the checkbox:
+    // use closest to check whether the click was inside a .todo-open button; if not, return
+    // from that button, closest up to the li to get the id
+    // use find to get the to-do object from todos
+    // call openPanel with it
+    listEl.addEventListener('click', e => {
+      const clicked = e.target.closest('.todo-open'); // . because it's a class
+      if (clicked === null) return;
+      const id = clicked.closest('li').dataset.id;
+      const todo = todos.find(t => t._id === id);
+      openPanel(todo);
+    });
+
+    closePanelEl.addEventListener('click', e => {
+      closePanel();
+    });
+
+    async function saveOpen() {
+      // read the three fields
+      const title = editTitleEl.value.trim();
+      const due = editDueEl.value === '' ? null : editDueEl.value;
+      const notes = editNotesEl.value.trim();
+
+      panelStatusEl.textContent = 'Saving...'; // update status
+      panelStatusEl.className = 'muted';
+      const url = `${API}/${openTodo._id}`;
+      try {
+        const data = await api(url, { method: 'PUT', body: JSON.stringify({ title: title, dueDate: due, notes: notes }) });
+        // update the array and the open todo
+        todos = todos.map(t => t._id === openTodo._id ? data : t);
+        openTodo = data;
+        render();
+        panelStatusEl.textContent = 'Saved ' + new Date().toLocaleTimeString();
+        return true;
+      } catch (err) {
+        panelStatusEl.textContent = err.message;
+        panelStatusEl.className = 'error';
+        return false;
+      }
+
+    }
+
+    editFormEl.addEventListener('submit', t => {
+      t.preventDefault(); // stop the page reload
+      saveOpen(t);
+    });
+
+    loadTodos();
+  </script>
+</body>
+
+</html>

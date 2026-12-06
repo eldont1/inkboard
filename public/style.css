@@ -1,5 +1,19 @@
 * { box-sizing: border-box; }
 
+/* The hidden attribute only works until some CSS sets display on the same element
+   (e.g. display: flex on .panel). This makes hidden always win. */
+[hidden] { display: none !important; }
+
+/* Hidden on screen, still read by screen readers (for labels with no visible text) */
+.visually-hidden {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+  white-space: nowrap;
+}
+
 body {
   margin: 0;
   font-family: system-ui, sans-serif;
@@ -30,7 +44,7 @@ button {
 button.primary { background: #2a6df4; border-color: #2a6df4; color: #fff; }
 button.danger { color: #b00020; }
 
-input[type="text"], input[type="search"] {
+input[type="text"], input[type="search"], input[type="date"], textarea {
   font: inherit;
   padding: 6px 8px;
   border: 1px solid #999;
@@ -62,4 +76,114 @@ input[type="text"], input[type="search"] {
   border-radius: 6px;
   touch-action: none; /* stop touch/stylus from scrolling the page while drawing */
   cursor: crosshair;
+}
+
+/* ---------- To-dos ---------- */
+
+/* Layout: one column normally; two (list + panel) while the panel is open.
+   :has() checks "does this contain an open panel?", so the script never
+   has to keep a separate "panel-open" class in sync. */
+.todos-layout {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 16px;
+  align-items: start;
+}
+.todos-layout:has(.panel:not([hidden])) {
+  grid-template-columns: minmax(0, 1fr) 340px;
+}
+.list-area h1 { margin: 0 0 12px; }
+
+/* Add form */
+.add-form { display: flex; gap: 8px; flex-wrap: wrap; }
+.add-form #new-title { flex: 1 1 220px; }
+
+/* Filter buttons */
+.filters { display: flex; gap: 6px; margin: 12px 0 4px; }
+.filter.active { background: #222; border-color: #222; color: #fff; }
+
+/* The list and its rows */
+.todo-list { list-style: none; margin: 8px 0 0; padding: 0; display: flex; flex-direction: column; gap: 6px; }
+.todo-row {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  background: #fff;
+  border: 1px solid #ddd;
+  border-radius: 8px;
+  padding: 6px 12px;
+}
+.todo-row.selected { border-color: #2a6df4; box-shadow: 0 0 0 2px rgba(42, 109, 244, 0.25); }
+.todo-check { width: 18px; height: 18px; flex: none; cursor: pointer; }
+
+/* The clickable part of a row: a real button, styled to not look like one */
+.todo-open {
+  flex: 1;
+  min-width: 0;              /* lets long titles wrap instead of stretching the row */
+  display: flex;
+  justify-content: space-between;
+  align-items: baseline;
+  gap: 12px;
+  padding: 6px 0;
+  border: none;
+  background: none;
+  text-align: left;
+}
+.todo-title { overflow-wrap: anywhere; }
+.todo-due { color: #666; font-size: 0.9em; white-space: nowrap; }
+.todo-due.today { color: #222; font-weight: bold; }
+.todo-due.overdue { color: #b00020; }
+.todo-row.done .todo-title { text-decoration: line-through; color: #888; }
+.todo-row.done .todo-due { color: #aaa; }
+
+/* Side panel: sticks in view while the list scrolls (wide screens) */
+.panel {
+  position: sticky;
+  top: 16px;
+  max-height: calc(100vh - 32px);
+  overflow-y: auto;
+  background: #fff;
+  border: 1px solid #ddd;
+  border-radius: 8px;
+  padding: 16px;
+}
+.panel form { display: flex; flex-direction: column; gap: 6px; }
+.panel label { margin-top: 6px; font-size: 0.9em; color: #444; }
+.panel input, .panel textarea { width: 100%; }
+.panel textarea { resize: vertical; }
+.panel-header { display: flex; justify-content: space-between; align-items: center; }
+.panel-header h2 { margin: 0; font-size: 1.1em; }
+.icon-btn { border: none; background: none; padding: 0 6px; font-size: 1.5em; line-height: 1; }
+.panel-actions { display: flex; gap: 8px; margin-top: 12px; }
+.panel-actions .danger { margin-left: auto; }   /* pushes Delete to the far right, away from Save */
+
+/* Backdrop: never shown on wide screens (see the media query below) */
+.backdrop { display: none; }
+
+/* Unsaved-changes dialog */
+dialog { border: none; border-radius: 10px; padding: 20px; max-width: min(90vw, 360px); }
+dialog::backdrop { background: rgba(0, 0, 0, 0.4); }
+dialog p { margin-top: 0; }
+.dialog-actions { display: flex; gap: 8px; justify-content: flex-end; }
+
+/* Narrow screens: the panel slides over the list instead of sitting beside it */
+@media (max-width: 700px) {
+  .todos-layout:has(.panel:not([hidden])) { grid-template-columns: minmax(0, 1fr); }
+  .panel {
+    position: fixed;
+    top: 15vh;
+    left: 0;
+    right: 0;
+    bottom: 0;
+    max-height: none;
+    border-radius: 12px 12px 0 0;
+    z-index: 20;
+  }
+  .todos-layout:has(.panel:not([hidden])) .backdrop {
+    display: block;
+    position: fixed;
+    inset: 0;
+    background: rgba(0, 0, 0, 0.4);
+    z-index: 10;
+  }
 }
