@@ -117,6 +117,17 @@
     const addForm = document.getElementById('add-form');
     const titleInput = document.getElementById('new-title');
     const dueInput = document.getElementById('new-due');
+    const panelEl = document.getElementById('panel');
+    const editTitleEl = document.getElementById('edit-title');
+    const editDueEl = document.getElementById('edit-due');
+    const editNotesEl = document.getElementById('edit-notes');
+    const panelStatusEl = document.getElementById('panel-status');
+    const closePanelEl = document.getElementById('close-panel');
+    const editFormEl = document.getElementById('edit-form');
+    const deleteBtnEl = document.getElementById('delete');
+    const unsavedDialogEl = document.getElementById('unsaved-dialog');
+    const backdropEl = document.getElementById('backdrop');
+    const urlId = new URLSearchParams(location.search).get('id'); // null if there's no ?id=
     let filter = 'all';
     let openTodo = null;
     let todos = [];
@@ -125,6 +136,13 @@
       try {
         todos = await api(API);
         render();
+        if (urlId) {
+          const todo = todos.find(t => t._id === urlId);
+          if (todo) openPanel(todo);
+        } else {
+          statusEl.textContent = 'That to-do no longer exists';
+          statusEl.className = 'error';
+        }
       } catch (err) {
         statusEl.textContent = err.message;
         statusEl.className = 'error';
@@ -253,14 +271,6 @@
       }
     });
 
-    const panelEl = document.getElementById('panel');
-    const editTitleEl = document.getElementById('edit-title');
-    const editDueEl = document.getElementById('edit-due');
-    const editNotesEl = document.getElementById('edit-notes');
-    const panelStatusEl = document.getElementById('panel-status');
-    const closePanelEl = document.getElementById('close-panel');
-    const editFormEl = document.getElementById('edit-form');
-
     // open the todo editor side panel
     function openPanel(todo) {
       // set the open todo to the current selected
@@ -288,17 +298,17 @@
     // use closest to check whether the click was inside a .todo-open button; if not, return
     // from that button, closest up to the li to get the id
     // use find to get the to-do object from todos
-    // call openPanel with it
+    // call requestOpen with it (goes through the unsaved-changes gate)
     listEl.addEventListener('click', e => {
       const clicked = e.target.closest('.todo-open'); // . because it's a class
       if (clicked === null) return;
       const id = clicked.closest('li').dataset.id;
       const todo = todos.find(t => t._id === id);
-      openPanel(todo);
+      requestOpen(todo);
     });
 
-    closePanelEl.addEventListener('click', e => {
-      closePanel();
+    closePanelEl.addEventListener('click', () => {
+      requestClose();
     });
 
     async function saveOpen() {
@@ -309,27 +319,124 @@
 
       panelStatusEl.textContent = 'Saving...'; // update status
       panelStatusEl.className = 'muted';
-      const url = `${API}/${openTodo._id}`;
+      const openTodoId = openTodo._id;
+      const url = `${API}/${openTodoId}`;
       try {
         const data = await api(url, { method: 'PUT', body: JSON.stringify({ title: title, dueDate: due, notes: notes }) });
         // update the array and the open todo
-        todos = todos.map(t => t._id === openTodo._id ? data : t);
-        openTodo = data;
+        todos = todos.map(t => t._id === openTodoId ? data : t);
+        if (openTodo !== null && openTodo._id === openTodoId) {
+          openTodo = data;
+          panelStatusEl.textContent = 'Saved ' + new Date().toLocaleTimeString();
+        }
         render();
-        panelStatusEl.textContent = 'Saved ' + new Date().toLocaleTimeString();
         return true;
       } catch (err) {
-        panelStatusEl.textContent = err.message;
-        panelStatusEl.className = 'error';
+        if (openTodo !== null && openTodo._id === openTodoId) {
+          panelStatusEl.textContent = err.message;
+          panelStatusEl.className = 'error';
+        }
         return false;
       }
 
     }
 
-    editFormEl.addEventListener('submit', t => {
-      t.preventDefault(); // stop the page reload
-      saveOpen(t);
+    editFormEl.addEventListener('submit', e => {
+      e.preventDefault(); // stop the page reload
+      saveOpen();
     });
+
+    // Delete the open to-do. No unsaved-changes gate here: the to-do is going away,
+    // so edits to it don't matter. confirm() is the only check.
+    deleteBtnEl.addEventListener('click', async () => {
+      if (openTodo === null) return;
+      const id = openTodo._id; // snapshot before the await, same idea as saveOpen
+      if (!confirm(`Delete "${openTodo.title}"? This can't be undone.`)) return;
+
+      deleteBtnEl.disabled = true; // no second click while the first DELETE is in flight
+      try {
+        await api(`${API}/${id}`, { method: 'DELETE' });
+        todos = todos.filter(t => t._id !== id); // keep every to-do except the deleted one
+        // close the panel only if it still shows the deleted to-do (closePanel also renders)
+        if (openTodo !== null && openTodo._id === id) closePanel();
+        else render();
+      } catch (err) {
+        if (openTodo !== null && openTodo._id === id) {
+          panelStatusEl.textContent = err.message;
+          panelStatusEl.className = 'error';
+        }
+      } finally {
+        deleteBtnEl.disabled = false; // runs after try OR catch
+      }
+    });
+
+    // Does the form differ from the last-saved copy of the open to-do?
+    // Both sides are cleaned the same way saveOpen cleans before sending:
+    // trimmed, and a missing field (no due date, no notes) counts as ''.
+    function isDirty() {
+      if (openTodo === null) return false; // nothing open, nothing to lose
+      return editTitleEl.value.trim() !== openTodo.title
+        || editDueEl.value !== (openTodo.dueDate ?? '')
+        || editNotesEl.value.trim() !== (openTodo.notes ?? '');
+    }
+
+    // Show the unsaved-changes dialog and wait for an answer.
+    // Resolves to 'save', 'discard', or '' / 'cancel' (both mean stay).
+    function askUnsaved() {
+      return new Promise(resolve => {
+        // Escape closes the dialog WITHOUT setting returnValue, so clear the
+        // last answer first. Otherwise Escape could reuse an old 'discard'.
+        unsavedDialogEl.returnValue = '';
+        // once: true removes the listener after it runs, so repeated calls don't stack listeners
+        unsavedDialogEl.addEventListener('close', () => {
+          resolve(unsavedDialogEl.returnValue); // whatever await askUnsaved() receives
+        }, { once: true });
+        unsavedDialogEl.showModal();
+      });
+    }
+
+    // The gate: is it OK to leave the to-do in the panel?
+    // Returns true (go ahead) or false (stay).
+    async function confirmLeave() {
+      if (!isDirty()) return true;               // nothing to lose: no dialog
+      const choice = await askUnsaved();
+      if (choice === 'save') return await saveOpen(); // leave only if the save worked
+      if (choice === 'discard') return true;
+      return false;                              // 'cancel' or '' (Escape): stay
+    }
+
+    // Open a to-do, but only after the gate says OK
+    async function requestOpen(todo) {
+      // clicking the row that's already open: nothing to do (and no prompt)
+      if (openTodo !== null && openTodo._id === todo._id) return;
+      if (await confirmLeave()) openPanel(todo);
+    }
+
+    // Close the panel, but only after the gate says OK
+    async function requestClose() {
+      if (await confirmLeave()) closePanel();
+    }
+
+    // escape key listener -- closes the panel
+    document.addEventListener('keydown', e => {
+      if (e.key === 'Escape') {
+        if (panelEl.hidden) return;
+        if (unsavedDialogEl.open) return;
+        requestClose();
+      }
+    });
+
+    // request to close the panel when backdrop is clicked
+    backdropEl.addEventListener('click', () => {
+      requestClose();
+    });
+
+    // ask before leaving the site
+    windowEl.addEventListener('beforeunload', e => {
+      if(isDirty()) e.preventDefault();
+    });
+
+
 
     loadTodos();
   </script>
