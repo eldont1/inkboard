@@ -226,6 +226,17 @@
         todos = allTodos.filter(t => t.dueDate); // only to-dos with a due date can go on the grid
         statusEl.textContent = '';
         render();
+
+        // arrived with ?event=<id> (e.g. from the home page): open it, once
+        if (eventToOpen) {
+          const event = events.find(ev => ev._id === eventToOpen);
+          eventToOpen = null; // only on the first load, not every month after
+          if (event) openEditor(event);
+          else {
+            statusEl.textContent = 'That event no longer exists.';
+            statusEl.className = 'error';
+          }
+        }
       } catch (err) {
         if (viewYear !== loadingYear || viewMonth !== loadingMonth) return;
         statusEl.textContent = err.message;
@@ -465,7 +476,9 @@
     // ---------- Start ----------
 
     // Start on ?month= if the URL has a usable one, otherwise on the current month
-    const fromUrl = parseMonthParam(new URLSearchParams(location.search).get('month'));
+    const params = new URLSearchParams(location.search);
+    const fromUrl = parseMonthParam(params.get('month'));
+    let eventToOpen = params.get('event'); // ?event=<id>: open this event's editor after loading
     const now = new Date();
     viewYear = fromUrl ? fromUrl.year : now.getFullYear();
     viewMonth = fromUrl ? fromUrl.month : now.getMonth();

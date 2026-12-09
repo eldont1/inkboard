@@ -3,6 +3,7 @@ const mongoose = require('mongoose');
 const Event = require('../models/Event');
 
 const router = express.Router();
+const MAX_LIMIT = 50;
 
 router.param('id', (req, res, next, id) => {
   if (!mongoose.isValidObjectId(id)) {
@@ -36,14 +37,24 @@ function parseQueryDate(value) {
   return isNaN(date.getTime()) ? null : date; // an invalid Date's time is NaN
 }
 
-// GET /api/events?from=...&to=...: events that overlap that range, earliest first.
-// Both are optional; with neither, every event comes back.
+// GET /api/events?from=...&to=...&limit=...: events that overlap that range, earliest first.
+// All optional; with none, every event comes back.
 // The browser should send full ISO strings (toISOString()), so the server's time zone never matters.
+// limit: same rules as GET /api/boards. Safe to apply on the server here (unlike to-dos)
+// because the sort by start puts the right events first.
 router.get('/', async (req, res) => {
   const from = parseQueryDate(req.query.from);
   const to = parseQueryDate(req.query.to);
   if (from === null || to === null) {
     return res.status(400).json({ error: 'from and to must be valid dates' });
+  }
+
+  let limit;
+  if (req.query.limit !== undefined) {
+    limit = Number(req.query.limit);
+    if (!Number.isInteger(limit) || limit < 1 || limit > MAX_LIMIT) {
+      return res.status(400).json({ error: `Limit must be integer between 1 and ${MAX_LIMIT}` });
+    }
   }
 
   const filter = {};
@@ -57,7 +68,9 @@ router.get('/', async (req, res) => {
     ];
   }
 
-  const events = await Event.find(filter).sort({ start: 1 });
+  let query = Event.find(filter).sort({ start: 1 });
+  if (limit) query = query.limit(limit);
+  const events = await query;
   res.json(events);
 });
 

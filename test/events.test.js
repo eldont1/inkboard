@@ -190,6 +190,31 @@ test('an unreadable from or to is rejected', async (t) => {
   });
 });
 
+// ---------------------- LIMIT (?limit=) ----------------------------------------
+
+// Year 2098 so nothing else in the test database falls in this range
+test('?limit= returns at most that many, earliest first', async () => {
+  const first = await createEvent({ title: 'Limit 1', start: '2098-05-01T12:00:00.000Z' });
+  const second = await createEvent({ title: 'Limit 2', start: '2098-05-02T12:00:00.000Z' });
+  const third = await createEvent({ title: 'Limit 3', start: '2098-05-03T12:00:00.000Z' });
+
+  const range = 'from=2098-05-01T00:00:00.000Z&to=2098-06-01T00:00:00.000Z';
+  const { status, data } = await request('GET', `/events?${range}&limit=2`);
+  assert.equal(status, 200);
+  assert.deepEqual(data.map(e => e._id), [first._id, second._id], 'the two earliest, in order');
+  assert.ok(!data.some(e => e._id === third._id));
+});
+
+test('a bad limit is rejected', async (t) => {
+  for (const value of ['banana', '0', '-3', '2.5', '51', '']) {
+    await t.test(`?limit=${value} -> 400`, async () => {
+      const { status, data } = await request('GET', `/events?limit=${value}`);
+      assert.equal(status, 400);
+      assert.equal(data.error, 'Limit must be integer between 1 and 50');
+    });
+  }
+});
+
 // ---------------------- IDS ----------------------------------------------------
 
 test('an invalid id is rejected (400)', async (t) => {

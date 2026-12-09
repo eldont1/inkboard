@@ -38,6 +38,17 @@
       <p id="todo-status" class="muted">Loading…</p>
       <ul id="todo-list" class="todo-list"></ul>
     </section>
+
+    <!-- Upcoming events: the next 5, starting now (events already in progress count too).
+         Rows reuse the to-do row look; each opens that event in the calendar. -->
+    <section class="home-section">
+      <div class="list-header">
+        <h2>Upcoming events</h2>
+        <a href="calendar.html">See the calendar →</a>
+      </div>
+      <p id="event-status" class="muted">Loading…</p>
+      <ul id="event-list" class="todo-list"></ul>
+    </section>
   </main>
 
   <script src="api.js"></script>
@@ -47,6 +58,8 @@
     const todoStatusEl = document.getElementById('todo-status');
     const todoListEl = document.getElementById('todo-list');
     let upNext = []; // the (up to) 5 to-dos currently shown
+    const eventStatusEl = document.getElementById('event-status');
+    const eventListEl = document.getElementById('event-list');
 
     async function loadRecent() {
       try {
@@ -164,8 +177,62 @@
       }
     });
 
+    // ---------- Upcoming events ----------
+
+    // "Thu, Dec 10", plus the time for timed events: "Thu, Dec 10 · 3 PM"
+    function eventWhen(event) {
+      const start = new Date(event.start);
+      const now = new Date();
+      // already started (and so still going, or the server wouldn't have sent it): show when it ends
+      if (start < now && event.end) return 'Until ' + formatWhen(new Date(event.end), event.allDay);
+      return formatWhen(start, event.allDay);
+    }
+
+    function formatWhen(date, allDay) {
+      const day = date.toLocaleDateString(undefined, { weekday: 'short', month: 'short', day: 'numeric' });
+      if (allDay) return day;
+      const options = date.getMinutes() === 0 ? { hour: 'numeric' } : { hour: 'numeric', minute: '2-digit' };
+      return `${day} · ${date.toLocaleTimeString(undefined, options)}`;
+    }
+
+    async function loadUpcoming() {
+      try {
+        // from=now: the overlap rule also includes events that started earlier but haven't ended
+        const events = await api(`api/events?from=${new Date().toISOString()}&limit=5`);
+        eventStatusEl.textContent = events.length === 0 ? 'Nothing coming up.' : '';
+
+        for (const e of events) {
+          const li = document.createElement('li');
+          li.className = 'todo-row';
+
+          // opens the event's month in the calendar with its editor open
+          const start = new Date(e.start);
+          const month = `${start.getFullYear()}-${String(start.getMonth() + 1).padStart(2, '0')}`;
+          const link = document.createElement('a');
+          link.className = 'todo-open';
+          link.href = `calendar.html?month=${month}&event=${e._id}`;
+
+          const title = document.createElement('span');
+          title.className = 'todo-title';
+          title.textContent = e.title;
+
+          const when = document.createElement('span');
+          when.className = 'todo-due';
+          when.textContent = eventWhen(e);
+
+          link.append(title, when);
+          li.appendChild(link);
+          eventListEl.appendChild(li);
+        }
+      } catch (err) {
+        eventStatusEl.textContent = err.message;
+        eventStatusEl.className = 'error';
+      }
+    }
+
     loadRecent();
     loadUpNext();
+    loadUpcoming();
   </script>
 </body>
 </html>
