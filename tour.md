@@ -14,7 +14,30 @@ Inkboard is a personal whiteboard with a to-do list and a calendar, built with E
 
 ---
 
-## 1. A drawing is data, not a picture (`board.html`)
+## 1. One request, two awaits (`api.js`)
+
+Every page talks to the server through one small helper, `api()`. It has **two `await`s for a single request**, because a response arrives in two parts:
+
+```js
+async function api(url, options = {}) {
+  let res;
+  try {
+    res = await fetch(url, { ...options, headers: { 'Content-Type': 'application/json', ...options.headers } });
+  } catch {
+    throw new Error('Could not reach the server');   // fetch only rejects when the network fails
+  }
+  const data = await res.json().catch(() => ({}));   // second wait: the body
+  if (!res.ok) throw new Error(data.error || `Request failed (${res.status})`);
+  return data;
+}
+```
+
+- **`await fetch(...)` finishes as soon as the headers arrive.** At that point the status code is known, but the body may still be downloading.
+- **`await res.json()` waits for the rest of the body**, then parses it. For a big board full of strokes, this is the slow half.
+- **`fetch` doesn't treat 404 or 400 as errors**: it only fails if the server can't be reached at all. So the helper checks `res.ok` itself, and throws the server's own message ("Todo not found", "End must not be before start"). Every page can then use one `try`/`catch` and show `err.message`.
+- `.catch(() => ({}))` covers a response that isn't JSON, so a strange reply becomes "Request failed (502)" instead of a parsing crash.
+
+## 2. A drawing is data, not a picture (`board.html`)
 
 A board isn't saved as an image. Each stroke is saved as a list of points, and the picture is redrawn from that list whenever it's needed.
 
@@ -45,7 +68,7 @@ Keeping strokes as data is what made the next features cheap:
   redraw();
   ```
 
-## 2. Text that scales with the drawing (`board.html`, `style.css`)
+## 3. Text that scales with the drawing (`board.html`, `style.css`)
 
 Text boxes aren't pixels: they're editable HTML elements in a layer on top of the canvas. That makes them easy to edit and move, but they have to shrink and grow with the canvas, or they'd drift off the drawing on a smaller screen.
 
@@ -62,7 +85,7 @@ function placeBox(box, t) {
 
 Each box is a `contenteditable="plaintext-only"` div, so the browser handles typing, selection and undo inside it, and pasted formatting is dropped.
 
-## 3. "You have unsaved changes": waiting for a person like a server (`todos.html`)
+## 4. "You have unsaved changes": waiting for a person like a server (`todos.html`)
 
 Editing a to-do happens in a side panel. If you try to leave the panel with unsaved edits (close it, press Escape, or open another to-do), the page asks: Save, Discard or Cancel.
 
@@ -94,7 +117,17 @@ async function confirmLeave() {
 
 `isDirty()` doesn't track keystrokes. It just compares the form with the last saved copy whenever it's asked.
 
-## 4. What changed while I was waiting? (`todos.html`, `calendar.html`)
+**The awaits chain.** Clicking another to-do runs `requestOpen`, which waits on `confirmLeave`, which can wait on two very different things in a row: first a **person** (`await askUnsaved()`, for as long as you take to click), then the **server** (`await saveOpen()`). Each `async` function hands its result up to the one that awaited it:
+
+```js
+async function requestOpen(todo) {
+  if (await confirmLeave()) openPanel(todo);   // true only if it's safe to leave
+}
+```
+
+So if you choose Save and the server rejects it (say, a blank title), `saveOpen` returns `false`, `confirmLeave` returns `false`, and the panel stays open with your edits and the error. No step needs to know how the others work: each just waits for an answer.
+
+## 5. What changed while I was waiting? (`todos.html`, `calendar.html`)
 
 `await` pauses only the function it's in; the rest of the page keeps running. While a save is in flight, you can close the panel or open a different to-do. A bug I hit: the save finished, read `openTodo` again, and either crashed (`null`) or attached to-do A's data to to-do B.
 
@@ -111,7 +144,7 @@ if (openTodo !== null && openTodo._id === openTodoId) {
 
 The calendar uses the same idea: if you click "Next month" twice quickly, an older month's data arriving late is ignored instead of being drawn under the newer heading.
 
-## 5. Building a month grid with `Date` (`calendar.html`)
+## 6. Building a month grid with `Date` (`calendar.html`)
 
 There's no calendar library. Everything comes from one behavior of `new Date(year, month, day)`: **out-of-range values roll over** instead of failing.
 
@@ -137,12 +170,20 @@ Two smaller things in the same function:
 - **The month's events and the to-dos load at the same time**, with `Promise.all`, instead of one after the other.
 - **The URL follows the month** (`?month=2026-12`) through `history.replaceState`, which changes the address bar without reloading. Reloading keeps your place, and the home page can link straight to an event's month.
 
-## 6. Dates vs. moments (to-dos, events, and the server)
+## 7. Dates vs. moments (to-dos, events, and the server)
 
 There are two different kinds of time in this app, stored two different ways:
 
 - **A to-do's due date is a day**, stored as text: `'2026-12-10'`. A day has no time zone, so there's nothing to convert, and the calendar matches it to a cell by comparing strings.
-- **An event's start is a moment**, stored as a real `Date` (in UTC). "3 PM in Oregon" is one exact moment. The browser, which knows the user's time zone, always sends `toISOString()`, so the server's own time zone never matters (the VM runs in UTC; my PC doesn't).
+- **An event's start is a moment**, stored as a real `Date`. "3 PM in Oregon" is one exact moment. The browser, which knows the user's time zone, always sends `toISOString()`, so the server's own time zone never matters (the VM runs in UTC; my PC doesn't).
+
+**Why not store local times?** A `Date`, in JavaScript or MongoDB, has no time zone at all. It's a single number, milliseconds since Jan 1, 1970 (UTC). "Stored as UTC" only describes how it's *written out* (`…T23:00:00.000Z`); the browser shows the same number as 3:00 PM here, or 6:00 PM in New York. The real alternative would be local time as text, like `'2026-12-10T15:00'`, and that breaks in three ways:
+
+- **Whose 3 PM?** The same zone-less text became 23:00 UTC on my PC and 15:00 UTC on the VM, because each machine read it in its own zone.
+- **Comparisons stop working.** The calendar's range query compares times. When the clocks fall back in November, 1:30 AM happens twice, so two different moments would be stored as the same text.
+- **Traveling breaks it.** A 3 PM Oregon meeting should show as 6 PM when viewed from New York, and text would keep claiming 3 PM.
+
+The one cost is all-day events: they're stored as local midnight, so viewed from another time zone they can appear on the neighboring day. That's why to-do due dates stay plain day text.
 
 A trap I had to design around: `new Date('2026-12-10')` is midnight **UTC**, which is the evening *before* in Pacific time. Date-only strings are split and built as local dates instead.
 
@@ -167,7 +208,7 @@ function coversDay(event, dayStart, dayEnd) {
 }
 ```
 
-## 7. The server: small routes, one error handler (`server.js`, `routes/`)
+## 8. The server: small routes, one error handler (`server.js`, `routes/`)
 
 Every route file follows the same pattern, so the interesting decisions are in a few places.
 
@@ -186,7 +227,7 @@ Every route file follows the same pattern, so the interesting decisions are in a
   await event.save();   // validates the whole document
   ```
 
-## 8. Tests that talk to a real server (`test/`)
+## 9. Tests that talk to a real server (`test/`)
 
 There are 64 automated tests, using Node's built-in test runner. They send real HTTP requests to a **separate test server** with its own database, so they never touch real data, and each file deletes what it created.
 
