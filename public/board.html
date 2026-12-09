@@ -21,15 +21,30 @@
       <div class="tool-group" role="group" aria-label="Tool">
         <button type="button" class="tool active" data-tool="pen" aria-pressed="true">Pen</button>
         <button type="button" class="tool" data-tool="eraser" aria-pressed="false">Eraser</button>
+        <button type="button" class="tool" data-tool="text" aria-pressed="false">Text</button>
       </div>
       <button type="button" id="undo" title="Undo (Ctrl+Z)" disabled>Undo</button>
       <button type="button" id="redo" title="Redo (Ctrl+Shift+Z or Ctrl+Y)" disabled>Redo</button>
       <label>Color <input type="color" id="color" value="#222222"></label>
-      <label>Size <input type="range" id="size" min="1" max="50" value="4"> <span id="size-label">4</span></label>
+      <!-- Stroke width: shown for Pen and Eraser -->
+      <label id="size-control">Size <input type="range" id="size" min="1" max="50" value="4"> <span id="size-label">4</span></label>
+      <!-- Text size: shown instead of the slider while the Text tool is active.
+           data-size is the font size in canvas pixels (the canvas is 1600 wide). -->
+      <div id="text-size-control" class="tool-group" role="group" aria-label="Text size" hidden>
+        <button type="button" class="text-size" data-size="24" aria-pressed="false">S</button>
+        <button type="button" class="text-size active" data-size="40" aria-pressed="true">M</button>
+        <button type="button" class="text-size" data-size="64" aria-pressed="false">L</button>
+      </div>
       <button class="primary" id="save">Save</button>
       <span id="status" class="muted"></span>
     </div>
-    <canvas id="canvas" width="1600" height="1000"></canvas>
+
+    <!-- The canvas and the text layer share one wrapper, so the text boxes
+         (positioned inside #text-layer) sit exactly over the drawing. -->
+    <div id="board-wrap" class="board-wrap">
+      <canvas id="canvas" width="1600" height="1000"></canvas>
+      <div id="text-layer" class="text-layer"></div>
+    </div>
   </main>
 
   <script src="api.js"></script>
@@ -51,12 +66,18 @@
     const toolBtns = document.querySelectorAll('.tool');
     const undoBtn = document.getElementById('undo');
     const redoBtn = document.getElementById('redo');
+    const sizeControl = document.getElementById('size-control');
+    const textSizeControl = document.getElementById('text-size-control');
+    const textSizeBtns = document.querySelectorAll('.text-size');
+    const boardWrap = document.getElementById('board-wrap');
+    const textLayer = document.getElementById('text-layer');
 
     // editor's memory
     let strokes = [];        // everything drawn on this board
     let texts = [];          // text boxes (Week 9), kept so Save doesn't wipe them
     let current = null;      // the stroke being drawn right now
-    let tool = 'pen';        // 'pen' or 'eraser': the tool new strokes use
+    let tool = 'pen';        // 'pen', 'eraser' or 'text'
+    let textSize = 40;       // font size for new text boxes, in canvas pixels (S/M/L = 24/40/64)
     let undone = [];         // strokes taken off by Undo, newest last, so Redo can put them back
     let dirty = false;       // unsaved changes?
     let changes = 0;         // count changes so strokes made during a save are saved
@@ -131,6 +152,13 @@
 
     // start a stroke -- right and middle click also draw
     canvas.addEventListener('pointerdown', e => {
+      if (tool === 'text') {
+        // preventDefault stops the browser's own mousedown handling, which would move focus
+        // to the page and instantly blur (and so remove) the new, still-empty box
+        e.preventDefault();
+        addTextAt(toCanvasPoint(e));
+        return;
+      }
       canvas.setPointerCapture(e.pointerId); // keep getting events even if the pointer leaves the canvas
       current = {
         tool: tool,              // whichever tool button is active
@@ -173,7 +201,7 @@
     canvas.addEventListener('pointerup', endStroke);
     canvas.addEventListener('pointercancel', endStroke);
 
-    // Pen / Eraser buttons: same as the to-do filter buttons
+    // Pen / Eraser / Text buttons: same as the to-do filter buttons
     for (const btn of toolBtns) {
       btn.addEventListener('click', () => {
         tool = btn.dataset.tool;
@@ -181,6 +209,25 @@
           b.classList.toggle('active', b === btn);
           b.setAttribute('aria-pressed', b === btn);
         }
+        // Text mode: S/M/L replaces the width slider, and the wrapper's class lets CSS
+        // make the text boxes clickable (they ignore clicks in Pen/Eraser mode)
+        const textMode = tool === 'text';
+        sizeControl.hidden = textMode;
+        textSizeControl.hidden = !textMode;
+        boardWrap.classList.toggle('text-mode', textMode);
+        if (!textMode) selectBox(null);
+      });
+    }
+
+    // S / M / L buttons: same pattern again
+    for (const btn of textSizeBtns) {
+      btn.addEventListener('click', () => {
+        textSize = Number(btn.dataset.size); // data- values are always strings
+        for (const b of textSizeBtns) {
+          b.classList.toggle('active', b === btn);
+          b.setAttribute('aria-pressed', b === btn);
+        }
+        restyleSelected({ size: textSize }); // also resize the selected box, if any
       });
     }
 
@@ -214,6 +261,133 @@
     undoBtn.addEventListener('click', undo);
     redoBtn.addEventListener('click', redo);
 
+    // ---------- Text boxes ----------
+    // Each entry in texts gets one box in #text-layer. A box keeps its own data object (t)
+    // in a closure, so its listeners change that object directly.
+    //
+    //   <div class="text-box">                                   positioned at t.x, t.y
+    //     <div class="text-handle">⠿</div>                       drag to move (Text mode)
+    //     <div class="text-edit" contenteditable="plaintext-only">the text</div>
+    //   </div>
+
+    let selected = null; // { box, t }: the box that color and S/M/L changes apply to
+
+    function selectBox(sel) {
+      if (selected) selected.box.classList.remove('selected');
+      selected = sel;
+      if (selected) selected.box.classList.add('selected');
+    }
+
+    // Position and size a box from its data, as fractions of the canvas, so it scales with it.
+    // cqw = 1% of the wrapper's width (the wrapper is a size container, see style.css).
+    function placeBox(box, t) {
+      box.style.left = `${t.x / canvas.width * 100}%`;
+      box.style.top = `${t.y / canvas.height * 100}%`;
+      box.style.fontSize = `${t.size / canvas.width * 100}cqw`;
+      box.style.color = t.color;
+    }
+
+    function removeBox(box, t) {
+      if (selected && selected.box === box) selectBox(null);
+      texts = texts.filter(x => x !== t); // keep every entry except this one
+      box.remove();                       // take the element out of the page
+    }
+
+    // Build the box for one texts entry and wire up its listeners
+    function createBox(t) {
+      const box = document.createElement('div');
+      box.className = 'text-box';
+
+      const handle = document.createElement('div');
+      handle.className = 'text-handle';
+      handle.textContent = '⠿';
+      handle.title = 'Drag to move';
+
+      const edit = document.createElement('div');
+      edit.className = 'text-edit';
+      edit.contentEditable = 'plaintext-only'; // editable, text only: pasted formatting is dropped
+      edit.innerText = t.text;                 // innerText keeps line breaks; never innerHTML
+
+      box.append(handle, edit);
+      placeBox(box, t);
+      textLayer.appendChild(box);
+
+      // typing: copy the text into the data
+      edit.addEventListener('input', () => {
+        t.text = edit.innerText;
+        markDirty();
+      });
+
+      edit.addEventListener('focus', () => selectBox({ box, t }));
+
+      // focusout = the cursor left the box. An empty box is removed (the schema needs text).
+      // It stays selected otherwise, so clicking the color picker or S/M/L still targets it.
+      edit.addEventListener('focusout', () => {
+        if (edit.innerText.trim() === '') removeBox(box, t);
+      });
+
+      // Escape leaves the box
+      edit.addEventListener('keydown', e => {
+        if (e.key === 'Escape') edit.blur();
+      });
+
+      // Dragging by the handle: the same pointer-capture idea as drawing,
+      // but moving the box by how far the pointer has travelled in canvas coordinates
+      let drag = null;
+      handle.addEventListener('pointerdown', e => {
+        e.preventDefault(); // don't steal focus from the text or start a text selection
+        handle.setPointerCapture(e.pointerId);
+        drag = { start: toCanvasPoint(e), x: t.x, y: t.y, moved: false };
+        selectBox({ box, t });
+      });
+      handle.addEventListener('pointermove', e => {
+        if (!drag) return;
+        const [px, py] = toCanvasPoint(e);
+        // Math.min/Math.max keep the box's corner on the canvas
+        t.x = Math.min(Math.max(drag.x + px - drag.start[0], 0), canvas.width - 1);
+        t.y = Math.min(Math.max(drag.y + py - drag.start[1], 0), canvas.height - 1);
+        drag.moved = true;
+        placeBox(box, t);
+      });
+      const endDrag = () => {
+        if (drag && drag.moved) markDirty();
+        drag = null;
+      };
+      handle.addEventListener('pointerup', endDrag);
+      handle.addEventListener('pointercancel', endDrag);
+
+      return edit;
+    }
+
+    // Text tool click on the canvas: a new, empty box there, ready for typing
+    function addTextAt([x, y]) {
+      const t = {
+        x,
+        y: Math.max(Math.round(y - textSize / 2), 0), // center the first line on the click
+        text: '',
+        size: textSize,
+        color: colorEl.value
+      };
+      texts.push(t);
+      createBox(t).focus(); // createBox returns the editable part
+    }
+
+    // Rebuild every box from texts (after loading)
+    function renderTexts() {
+      textLayer.innerHTML = '';
+      selectBox(null);
+      for (const t of texts) createBox(t);
+    }
+
+    // Color picker and S/M/L also change the selected box (while the Text tool is active)
+    function restyleSelected(changes) {
+      if (tool !== 'text' || !selected) return;
+      Object.assign(selected.t, changes); // copy the changed fields onto the box's data
+      placeBox(selected.box, selected.t);
+      markDirty();
+    }
+    colorEl.addEventListener('input', () => restyleSelected({ color: colorEl.value }));
+
     // dynamic text change for brush size slider
     sizeEl.addEventListener('input', () => { sizeLabel.textContent = sizeEl.value; });
     // listen for changes, mark unsaved (dirty)
@@ -238,6 +412,7 @@
         texts = data.texts;
         undone = [];
         redraw();
+        renderTexts();
         updateUndoButtons();
         setStatus('Saved');
       } catch (err) {
@@ -256,7 +431,8 @@
         // PUT the data -- api() handles errors
         const data = await api(API, {
           method: 'PUT', 
-          body: JSON.stringify({ title, strokes, texts })
+          // leave out a box that's still empty (just clicked, nothing typed): the schema requires text
+          body: JSON.stringify({ title, strokes, texts: texts.filter(t => t.text.trim() !== '') })
         })
         titleEl.value = data.title;
         document.title = `${data.title} · Inkboard`;
@@ -283,8 +459,8 @@
       }
 
       if (key === 'z' || key === 'y') {
-        // while typing in the title, leave Ctrl+Z to the text box's own undo
-        if (e.target.matches('input[type="text"], textarea')) return;
+        // while typing (the title or a text box), leave Ctrl+Z to the browser's own text undo
+        if (e.target.matches('input[type="text"], textarea, [contenteditable]')) return;
         e.preventDefault();
         if (key === 'y' || e.shiftKey) redo();
         else undo();

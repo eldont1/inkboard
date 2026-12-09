@@ -82,6 +82,48 @@ a.todo-open { color: inherit; text-decoration: none; }   /* the home page's rows
   cursor: crosshair;
 }
 
+/* Text boxes sit in a layer exactly covering the canvas */
+.board-wrap {
+  position: relative;                         /* the layer below is positioned relative to this */
+  container-type: inline-size;                /* lets children use cqw: 1cqw = 1% of this width */
+}
+.text-layer {
+  position: absolute;
+  inset: 0;                                   /* top/right/bottom/left 0: same box as the wrapper */
+  pointer-events: none;                       /* clicks pass through to the canvas... */
+}
+.board-wrap.text-mode #canvas { cursor: text; }
+
+/* One text box. left/top/font-size/color are set by the script (placeBox). */
+.text-box {
+  position: absolute;
+  line-height: 1.2;
+  white-space: pre;                           /* keep spaces; new lines only where Enter was pressed */
+}
+.board-wrap.text-mode .text-box { pointer-events: auto; }   /* ...except boxes, in Text mode */
+.text-edit { padding: 0 2px; outline: none; cursor: text; }
+.board-wrap.text-mode .text-edit { outline: 1px dashed #aaa; }          /* show where boxes are */
+.board-wrap.text-mode .text-box.selected .text-edit { outline: 2px solid #2a6df4; }
+
+/* Drag handle: a small fixed-size tab above the box, only in Text mode */
+.text-handle {
+  display: none;
+  position: absolute;
+  bottom: 100%;                               /* sits just above the box */
+  left: -2px;
+  padding: 0 4px;
+  font-size: 14px;
+  line-height: 18px;
+  color: #fff;
+  background: #2a6df4;
+  border-radius: 4px 4px 0 0;
+  cursor: move;
+  user-select: none;                          /* dragging it shouldn't select text */
+  touch-action: none;                         /* touch drags move the box, not the page */
+}
+.board-wrap.text-mode .text-box:hover .text-handle,
+.board-wrap.text-mode .text-box.selected .text-handle { display: block; }
+
 /* ---------- To-dos ---------- */
 
 /* Layout: one column normally; two (list + panel) while the panel is open.
@@ -104,7 +146,7 @@ a.todo-open { color: inherit; text-decoration: none; }   /* the home page's rows
 
 /* Filter buttons */
 .filters { display: flex; gap: 6px; margin: 12px 0 4px; }
-.filter.active, .tool.active { background: #222; border-color: #222; color: #fff; }
+.filter.active, .tool.active, .text-size.active { background: #222; border-color: #222; color: #fff; }
 .tool-group { display: flex; gap: 4px; }
 
 /* The list and its rows */
