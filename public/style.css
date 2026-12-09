@@ -44,7 +44,7 @@ button {
 button.primary { background: #2a6df4; border-color: #2a6df4; color: #fff; }
 button.danger { color: #b00020; }
 
-input[type="text"], input[type="search"], input[type="date"], textarea {
+input[type="text"], input[type="search"], input[type="date"], input[type="datetime-local"], textarea {
   font: inherit;
   padding: 6px 8px;
   border: 1px solid #999;
@@ -191,3 +191,79 @@ dialog p { margin-top: 0; }
     z-index: 10;
   }
 }
+
+/* ---------- Calendar ---------- */
+
+/* Weekday labels: same 7 columns as the grid below, so "Wed" sits over Wednesday */
+.cal-weekdays {
+  display: grid;
+  grid-template-columns: repeat(7, minmax(0, 1fr));
+  gap: 4px;
+  margin-bottom: 4px;
+  text-align: center;
+  font-size: 0.85em;
+  color: #666;
+}
+
+/* Always exactly 7 columns (not auto-fill like .cards). Rows are created as needed:
+   at least 100px tall, taller if a day has many events (the whole week row grows). */
+.cal-grid {
+  display: grid;
+  grid-template-columns: repeat(7, minmax(0, 1fr));
+  grid-auto-rows: minmax(100px, auto);
+  gap: 4px;
+}
+
+/* One day. Clicking its empty space starts a new event on that day. */
+.cal-day {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;              /* lets the chips inside shrink and truncate */
+  padding: 4px;
+  background: #fff;
+  border: 1px solid #ddd;
+  border-radius: 6px;
+  cursor: pointer;
+}
+.cal-day:hover { border-color: #bbb; }
+.cal-day.other-month { background: #f9f9f7; }
+.cal-day.other-month .cal-date { color: #aaa; }
+.cal-day.today { border-color: #2a6df4; }
+.cal-day.today .cal-date { background: #2a6df4; color: #fff; border-radius: 10px; }
+.cal-date { align-self: flex-start; padding: 0 6px; font-size: 0.85em; font-weight: bold; }
+
+/* Event and to-do chips. All three overflow lines are needed for the "…":
+   one line only, hide what doesn't fit, and mark the cut with an ellipsis. */
+.cal-event, .cal-todo {
+  display: block;
+  width: 100%;
+  padding: 1px 4px;
+  border-radius: 4px;
+  font-size: 0.8em;
+  line-height: 1.4;
+  text-align: left;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.cal-event { border: none; background: #e3ecfe; color: #1a4fb8; }   /* overrides the base button look */
+.cal-event:hover { background: #cfdffd; }
+.cal-event.all-day { background: #2a6df4; color: #fff; }
+.cal-todo { color: #666; text-decoration: none; }
+.cal-todo::before { content: '☐ '; }                /* ::before adds text in front, from CSS alone */
+.cal-todo.done { text-decoration: line-through; color: #aaa; }
+.cal-todo.done::before { content: '☑ '; }
+.cal-todo:hover { color: #222; }
+
+/* Event editor dialog: wider than the small confirm dialog */
+#editor { width: 100%; max-width: min(92vw, 440px); }
+.editor-form { display: flex; flex-direction: column; gap: 6px; }
+.editor-form h2 { margin: 0 0 4px; font-size: 1.1em; }
+.editor-form label { margin-top: 6px; font-size: 0.9em; color: #444; }
+.editor-form input:not([type="checkbox"]), .editor-form textarea { width: 100%; }  /* :not() = every input except checkboxes */
+.editor-form textarea { resize: vertical; }
+.editor-form .check-label { display: flex; gap: 6px; align-items: center; }
+.field-group { display: flex; flex-direction: column; gap: 6px; }
+.editor-form .dialog-actions { margin-top: 12px; }
+.editor-form .dialog-actions .danger { margin-right: auto; }   /* pushes Delete to the far left, away from Save */

@@ -164,3 +164,68 @@ All collections use `{ timestamps: true }` so they get `createdAt` and `updatedA
 ## Part 9: Repo
 
 Repo created on GitHub, with this plan as `README.md`. The link is at the top of this doc.
+
+---
+
+## Part 10: Running and testing
+
+Code is edited on the PC, committed, and pushed. The VM only ever pulls; never edit files on the VM directly.
+
+### Setup (once per machine)
+
+- Node.js and MongoDB installed, with MongoDB running as a service.
+- `npm install` in the repo folder.
+- A `.env` file in the repo folder (not committed) with:
+  ```
+  MONGODB_URI=mongodb://127.0.0.1:27017/inkboard
+  PORT=3000
+  ```
+
+### Deploying an update to the VM
+
+1. On the PC, check that everything is committed: `git status` should show nothing under "Changes not staged". A new route file without its `app.use(...)` line in `server.js` passes locally and 404s on the VM.
+2. `git push`.
+3. On the VM:
+   ```bash
+   cd /var/www/html/inkboard
+   git pull
+   pm2 restart inkboard
+   ```
+   `pm2 restart` is needed whenever server code changes (`server.js`, `routes/`, `models/`). Files in `public/` are read from disk on every request, so HTML, CSS and browser JS changes show up after a pull without a restart.
+4. Quick check that the app is up and has the new routes:
+   ```bash
+   curl -s localhost:3000/api/boards; echo
+   curl -s localhost:3000/api/todos; echo
+   curl -s localhost:3000/api/events; echo
+   ```
+   Each should print a JSON array (possibly `[]`). `{"error":"Not found"}` means that router isn't mounted in the code that's running.
+
+### Running the tests
+
+The tests in `test/` send real HTTP requests to a **separate test server** on port 3001, which uses its own database (`inkboard_test`), so they never touch real data. They work the same on the PC and the VM.
+
+1. Terminal 1, from the repo folder, start the test server:
+   ```bash
+   MONGODB_URI=mongodb://127.0.0.1:27017/inkboard_test PORT=3001 node server.js
+   ```
+2. Terminal 2, from the repo folder:
+   ```bash
+   npm test
+   ```
+   `node --test` runs every `*.test.js` file in `test/`. Each file deletes the items it created when it finishes.
+3. When done, stop the test server with **Ctrl+C** (not Ctrl+Z, which only suspends it and keeps port 3001 taken).
+
+The test server is a separate process from pm2, so **restart it after every pull that changes server code**, the same as `pm2 restart`. An old test server still answers requests with old code, which shows up as tests failing with 404s for new routes.
+
+To run the tests against a different server, set `TEST_URL`, e.g. `TEST_URL=http://localhost:3000/api npm test`. Don't point it at the real app's database unless you're fine with test items briefly appearing there.
+
+### Troubleshooting
+
+| Symptom | Likely cause | Fix |
+|---|---|---|
+| Every request to one route gives `{"error":"Not found"}` | the code that's running doesn't mount that router | commit and pull `server.js`, then restart (pm2 or the test server) |
+| Tests fail with `fetch failed` / `ECONNREFUSED` | no test server on port 3001 | start it (step 1 above) |
+| `npm test` hangs | something on 3001 is suspended, not running | `sudo ss -ltnp \| grep 3001` to find its pid, then `kill <pid>`, or `fg` then Ctrl+C if it's a job in this terminal |
+| `EADDRINUSE` when starting a server | that port is already taken | same as above, for that port |
+| The site shows old behavior after a pull | pm2 still running old server code | `pm2 restart inkboard` |
+| Errors in the running app | see its log | `pm2 logs inkboard --lines 50 --nostream` |

@@ -1,0 +1,170 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Calendar · Inkboard</title>
+  <link rel="stylesheet" href="style.css">
+</head>
+<body>
+  <nav>
+    <a class="brand" href="./">Inkboard</a>
+    <a href="boards.html">Boards</a>
+    <a href="todos.html">To-dos</a>
+    <a href="calendar.html">Calendar</a>
+  </nav>
+
+  <main>
+    <!-- Header: the month's name on the left, month navigation on the right.
+         The script fills in the h1 ("December 2026"). -->
+    <div class="list-header">
+      <h1 id="month-title">Calendar</h1>
+      <button type="button" id="prev-month" aria-label="Previous month">‹ Prev</button>
+      <button type="button" id="today">Today</button>
+      <button type="button" id="next-month" aria-label="Next month">Next ›</button>
+    </div>
+
+    <p id="status" class="muted">Loading…</p>
+
+    <!-- Weekday labels. Static: the week always starts on Sunday. -->
+    <div class="cal-weekdays" aria-hidden="true">
+      <div>Sun</div><div>Mon</div><div>Tue</div><div>Wed</div><div>Thu</div><div>Fri</div><div>Sat</div>
+    </div>
+
+    <!-- Empty: the script builds one cell per day (5 or 6 weeks). Each cell looks like:
+
+         <div class="cal-day" data-date="2026-12-10">       (+ "other-month" / "today")
+           <div class="cal-date">10</div>
+           <button type="button" class="cal-event" data-id="...">3 PM Lab 8 due</button>
+           <a class="cal-todo" href="todos.html?id=...">finish Lab 8</a>
+         </div>
+
+         Clicking empty space in a cell starts a new event on that day. -->
+    <div id="cal-grid" class="cal-grid"></div>
+
+  </main>
+
+  <!-- The event editor. One dialog for both "new" and "edit".
+       showModal() makes the page behind it inert, so no unsaved-changes gate is needed:
+       Cancel and Escape (built into modal dialogs) simply discard. -->
+  <dialog id="editor" aria-labelledby="editor-heading">
+    <!-- A normal form, NOT method="dialog": Save must wait for the server and stay open
+         on errors, so the script closes the dialog itself after a successful save. -->
+    <form id="editor-form" class="editor-form">
+      <h2 id="editor-heading">New event</h2>
+
+      <label for="ev-title">Title</label>
+      <input type="text" id="ev-title" required autocomplete="off">
+
+      <label class="check-label"><input type="checkbox" id="ev-allday"> All day</label>
+
+      <!-- Only one of these two groups is visible at a time (the All day checkbox swaps them).
+           The start inputs have no "required": a required input inside a hidden group blocks
+           the submit with no visible message, so the script checks the visible start instead. -->
+      <div id="allday-fields" class="field-group">
+        <label for="ev-start-date">Start</label>
+        <input type="date" id="ev-start-date">
+        <label for="ev-end-date">End (optional)</label>
+        <input type="date" id="ev-end-date">
+      </div>
+      <div id="timed-fields" class="field-group" hidden>
+        <label for="ev-start-time">Start</label>
+        <input type="datetime-local" id="ev-start-time"> <!-- date + time picker, in local time -->
+        <label for="ev-end-time">End (optional)</label>
+        <input type="datetime-local" id="ev-end-time">
+      </div>
+
+      <label for="ev-description">Description</label>
+      <textarea id="ev-description" rows="4"></textarea>
+
+      <p id="editor-status" class="muted"></p>
+
+      <!-- Only Save submits. Cancel and Delete are type="button", or they'd submit (save) too. -->
+      <div class="dialog-actions">
+        <button type="button" id="ev-delete" class="danger">Delete</button>
+        <button type="button" id="ev-cancel">Cancel</button>
+        <button type="submit" class="primary">Save</button>
+      </div>
+
+      <!-- Week 10: "Linked items" goes here -->
+    </form>
+  </dialog>
+
+  <script src="api.js"></script>
+  <script>
+    const API = 'api/events';
+
+    // page elements
+    const monthTitleEl = document.getElementById('month-title');
+    const statusEl = document.getElementById('status');
+    const gridEl = document.getElementById('cal-grid');
+    const prevBtn = document.getElementById('prev-month');
+    const todayBtn = document.getElementById('today');
+    const nextBtn = document.getElementById('next-month');
+
+    // editor dialog elements
+    const editorEl = document.getElementById('editor');
+    const editorForm = document.getElementById('editor-form');
+    const editorHeading = document.getElementById('editor-heading');
+    const titleInput = document.getElementById('ev-title');
+    const allDayInput = document.getElementById('ev-allday');
+    const allDayFields = document.getElementById('allday-fields');
+    const timedFields = document.getElementById('timed-fields');
+    const startDateInput = document.getElementById('ev-start-date');
+    const endDateInput = document.getElementById('ev-end-date');
+    const startTimeInput = document.getElementById('ev-start-time');
+    const endTimeInput = document.getElementById('ev-end-time');
+    const descriptionInput = document.getElementById('ev-description');
+    const editorStatusEl = document.getElementById('editor-status');
+    const deleteBtn = document.getElementById('ev-delete');
+    const cancelBtn = document.getElementById('ev-cancel');
+
+    // the month being shown (month is 0-based, like Date: 0 = January)
+    let viewYear;
+    let viewMonth;
+    let events = [];   // events overlapping the visible grid
+    let todos = [];    // to-dos with a due date
+    let editingId = null; // the event open in the editor, or null for a new one
+
+    // ---------- Month math ----------
+
+    // '2026-12' -> { year: 2026, month: 11 }, or null if it isn't a usable month
+    function parseMonthParam(value) {
+      if (!value) return null;
+      const [year, month] = value.split('-').map(Number);
+      if (!Number.isInteger(year) || !Number.isInteger(month) || month < 1 || month > 12) return null;
+      return { year, month: month - 1 }; // URL months are 1-based, Date months are 0-based
+    }
+
+    // (2026, 11) -> '2026-12', the reverse of parseMonthParam
+    function monthParam(year, month) {
+      return `${year}-${String(month + 1).padStart(2, '0')}`;
+    }
+
+    // Everything the grid needs to know about one month.
+    // new Date(y, m, d) rolls over out-of-range values: day 0 is the last day of the
+    // month before, a negative day goes further back, month 12 is January of next year.
+    function monthLayout(year, month) {
+      const first = new Date(year, month, 1);
+      const startWeekday = first.getDay();                        // 0 = Sun ... 6 = Sat
+      const daysInMonth = new Date(year, month + 1, 0).getDate(); // day 0 of NEXT month = last day of this one
+      const cells = Math.ceil((startWeekday + daysInMonth) / 7) * 7; // whole weeks: 35 or 42 (sometimes 28)
+      const startDay = 1 - startWeekday;                          // day number of the first cell (0 or less)
+      return {
+        first,
+        cells,
+        gridStart: new Date(year, month, startDay),        // the Sunday on or before the 1st
+        gridEnd: new Date(year, month, startDay + cells)   // midnight AFTER the last cell
+      };
+    }
+
+    // The date of cell i. Adds DAYS through the constructor rather than i * 24 hours
+    // in milliseconds, so daylight-saving days (23 or 25 hours long) still land on midnight.
+    function cellDate(gridStart, i) {
+      return new Date(gridStart.getFullYear(), gridStart.getMonth(), gridStart.getDate() + i);
+    }
+
+    // Next step: the datetime-local value helper.
+  </script>
+</body>
+</html>
