@@ -139,10 +139,12 @@
         render();
         if (urlId) {
           const todo = todos.find(t => t._id === urlId);
-          if (todo) openPanel(todo);
-        } else {
-          statusEl.textContent = 'That to-do no longer exists';
-          statusEl.className = 'error';
+          if (todo) {
+            openPanel(todo); 
+          } else {
+            statusEl.textContent = 'That to-do no longer exists';
+            statusEl.className = 'error';
+          } 
         }
       } catch (err) {
         statusEl.textContent = err.message;
@@ -433,7 +435,7 @@
     });
 
     // ask before leaving the site
-    windowEl.addEventListener('beforeunload', e => {
+    window.addEventListener('beforeunload', e => {
       if(isDirty()) e.preventDefault();
     });
 

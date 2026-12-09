@@ -300,6 +300,168 @@
       }
     }
 
+    // ---------- Editor ----------
+
+    // Show the input group that matches the All day checkbox, hide the other.
+    // Called by the checkbox's change listener AND by openEditor: setting .checked in code
+    // doesn't fire "change", so openEditor has to call this itself.
+    function showFields() {
+      allDayFields.hidden = !allDayInput.checked;
+      timedFields.hidden = allDayInput.checked;
+    }
+
+    function setEditorStatus(msg, isError = false) {
+      editorStatusEl.textContent = msg;
+      editorStatusEl.className = isError ? 'error' : 'muted';
+    }
+
+    // Open the editor for an existing event, or blank (event = null) for a new one on dayKey
+    function openEditor(event, dayKey) {
+      editingId = event ? event._id : null;
+      editorHeading.textContent = event ? 'Edit event' : 'New event';
+      deleteBtn.hidden = !event; // nothing to delete yet for a new event
+      setEditorStatus('');
+
+      if (event) {
+        const start = new Date(event.start);
+        const end = event.end ? new Date(event.end) : null;
+        titleInput.value = event.title;
+        allDayInput.checked = event.allDay;
+        descriptionInput.value = event.description ?? '';
+        // fill BOTH groups, so switching All day keeps the same dates
+        startDateInput.value = dateString(start);
+        endDateInput.value = end ? dateString(end) : '';
+        startTimeInput.value = timeInputValue(start);
+        endTimeInput.value = end ? timeInputValue(end) : '';
+      } else {
+        // new: all-day on the clicked day; the timed inputs wait at 9 AM in case All day is unticked
+        titleInput.value = '';
+        allDayInput.checked = true;
+        descriptionInput.value = '';
+        startDateInput.value = dayKey;
+        endDateInput.value = '';
+        startTimeInput.value = `${dayKey}T09:00`;
+        endTimeInput.value = '';
+      }
+
+      showFields();
+      editorEl.showModal();
+      titleInput.focus();
+    }
+
+    // Copy dates between the two input groups when All day is switched.
+    // Both inputs hold text: 'YYYY-MM-DD' and 'YYYY-MM-DDTHH:MM'.
+    function carryDates() {
+      if (allDayInput.checked) {
+        // timed -> all-day: the first 10 characters are the date
+        if (startTimeInput.value) startDateInput.value = startTimeInput.value.slice(0, 10);
+        if (endTimeInput.value) endDateInput.value = endTimeInput.value.slice(0, 10);
+      } else {
+        // all-day -> timed: new date + the time already in the timed input (default 09:00)
+        if (startDateInput.value) {
+          const time = startTimeInput.value.slice(11) || '09:00'; // .slice(11): everything after the 'T'
+          startTimeInput.value = `${startDateInput.value}T${time}`;
+        }
+        if (endDateInput.value) {
+          const time = endTimeInput.value.slice(11) || '10:00';
+          endTimeInput.value = `${endDateInput.value}T${time}`;
+        }
+      }
+    }
+
+    // Read the visible group into { start, end } as ISO strings, or an error message
+    function readDates() {
+      if (allDayInput.checked) {
+        if (!startDateInput.value) return { error: 'Pick a start date.' };
+        return {
+          start: localMidnight(startDateInput.value).toISOString(),  // all-day = local midnight
+          end: endDateInput.value ? localMidnight(endDateInput.value).toISOString() : null
+        };
+      }
+      if (!startTimeInput.value) return { error: 'Pick a start time.' };
+      return {
+        start: new Date(startTimeInput.value).toISOString(),  // date + time with no zone = local time
+        end: endTimeInput.value ? new Date(endTimeInput.value).toISOString() : null
+      };
+    }
+
+    // ---------- Listeners ----------
+
+    // Grid clicks (event delegation): an event chip edits it, a to-do link just navigates,
+    // anywhere else in a day starts a new event on that day
+    gridEl.addEventListener('click', e => {
+      const chip = e.target.closest('.cal-event');
+      if (chip) {
+        const event = events.find(ev => ev._id === chip.dataset.id);
+        if (event) openEditor(event);
+        return;
+      }
+      if (e.target.closest('.cal-todo')) return; // let the link do its normal job
+      const cell = e.target.closest('.cal-day');
+      if (cell) openEditor(null, cell.dataset.date);
+    });
+
+    allDayInput.addEventListener('change', () => {
+      carryDates();
+      showFields();
+    });
+
+    // Save. A normal form submit with preventDefault: nothing closes or reloads on its own,
+    // so the dialog stays open (with the error) unless the save succeeds.
+    // "required" on the title is checked by the browser before this even runs.
+    editorForm.addEventListener('submit', async e => {
+      e.preventDefault();
+      const dates = readDates();
+      if (dates.error) {
+        setEditorStatus(dates.error, true);
+        return;
+      }
+
+      const body = {
+        title: titleInput.value.trim(),
+        allDay: allDayInput.checked,
+        start: dates.start,
+        end: dates.end,
+        description: descriptionInput.value.trim()
+      };
+      // new event -> POST to the collection; existing -> PUT to its own URL
+      const url = editingId ? `${API}/${editingId}` : API;
+      const method = editingId ? 'PUT' : 'POST';
+
+      setEditorStatus('Saving…');
+      try {
+        await api(url, { method, body: JSON.stringify(body) });
+        editorEl.close();
+        loadMonth(); // refetch: the event may have moved days, or even left this month
+      } catch (err) {
+        setEditorStatus(err.message, true); // e.g. "End must not be before start"; dialog stays open
+      }
+    });
+
+    cancelBtn.addEventListener('click', () => editorEl.close()); // Escape closes it too, built in
+
+    deleteBtn.addEventListener('click', async () => {
+      if (!editingId) return;
+      if (!confirm(`Delete "${titleInput.value.trim()}"? This can't be undone.`)) return;
+      try {
+        await api(`${API}/${editingId}`, { method: 'DELETE' });
+        editorEl.close();
+        loadMonth();
+      } catch (err) {
+        setEditorStatus(err.message, true);
+      }
+    });
+
+    // Month buttons. new Date(year, month ± 1, 1) rolls over between December and January.
+    function goToMonth(date) {
+      viewYear = date.getFullYear();
+      viewMonth = date.getMonth();
+      loadMonth();
+    }
+    prevBtn.addEventListener('click', () => goToMonth(new Date(viewYear, viewMonth - 1, 1)));
+    nextBtn.addEventListener('click', () => goToMonth(new Date(viewYear, viewMonth + 1, 1)));
+    todayBtn.addEventListener('click', () => goToMonth(new Date()));
+
     // ---------- Start ----------
 
     // Start on ?month= if the URL has a usable one, otherwise on the current month
