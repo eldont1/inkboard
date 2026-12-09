@@ -20,6 +20,8 @@ app.get('/api/hello', (req, res) => {
 app.use('/api/boards', require('./routes/boards'));
 // load todos.js route and get the router it exports to attach the /api/todos path
 app.use('/api/todos', require('./routes/todos'));
+// load events.js route and get the router it exports to attach the /api/events path
+app.use('/api/events', require('./routes/events'));
 
 // Any other /api route is a 404 in JSON, not an HTML page
 app.use('/api', (req, res) => {
