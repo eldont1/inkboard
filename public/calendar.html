@@ -119,7 +119,7 @@
     const deleteBtn = document.getElementById('ev-delete');
     const cancelBtn = document.getElementById('ev-cancel');
 
-    // the month being shown (month is 0-based, like Date: 0 = January)
+    // the month being shown (month is 0-based, like date: 0 = january)
     let viewYear;
     let viewMonth;
     let events = [];   // events overlapping the visible grid
@@ -164,7 +164,151 @@
       return new Date(gridStart.getFullYear(), gridStart.getMonth(), gridStart.getDate() + i);
     }
 
-    // Next step: the datetime-local value helper.
+    // turn a date into a string with local hours and minutes
+    // fill form inputs when editing a timed event
+    function timeInputValue(date) {
+      const ds = dateString(date);
+      const hours = String(date.getHours()).padStart(2, '0'); // 0-23 in browser's local time. pad single digits
+      const minutes = String(date.getMinutes()).padStart(2, '0'); // 0-59. pad single digits
+      return `${ds}T${hours}:${minutes}`; // YYYY-MM-DDTHH:MM
+    }
+
+    // get a day's local midnight
+    // turn a date with no time into a moment
+    function localMidnight(value) {
+      const [y, m, d] = value.split('-').map(Number); // get y, m, and d as numbers from a date string
+      return new Date(y, m - 1, d);
+    }
+
+    //
+    function coversDay(event, dayStart, dayEnd) {
+      const eventDateStart = new Date(event.start);
+      const eventDateEnd = new Date(event.end ?? event.start); // use the start date if no end
+
+      return ((eventDateStart < dayEnd) && (eventDateEnd >= dayStart));
+    }
+
+    // ---------- Loading ----------
+
+    // Show the month in viewYear/viewMonth: heading, URL, then fetch and render.
+    async function loadMonth() {
+      const layout = monthLayout(viewYear, viewMonth);
+
+      // heading and tab title: "December 2026"
+      monthTitleEl.textContent = layout.first.toLocaleDateString(undefined, { month: 'long', year: 'numeric' });
+      document.title = `${monthTitleEl.textContent} · Inkboard`;
+
+      // change the address bar to ?month=YYYY-MM without reloading the page.
+      // replaceState (not pushState): Back leaves the calendar instead of stepping through months
+      history.replaceState(null, '', `?month=${monthParam(viewYear, viewMonth)}`);
+
+      statusEl.textContent = 'Loading…';
+      statusEl.className = 'muted';
+
+      // snapshot before the await (same idea as saveOpen): if Prev/Next is clicked
+      // again before this month's data arrives, this older response must not be drawn
+      const loadingYear = viewYear;
+      const loadingMonth = viewMonth;
+
+      // the grid's range as UTC moments: local midnight of the first cell to midnight after the last
+      const range = `from=${layout.gridStart.toISOString()}&to=${layout.gridEnd.toISOString()}`;
+
+      try {
+        // both requests start immediately and run at the same time;
+        // results come back in the order listed. If either fails, this throws.
+        const [monthEvents, allTodos] = await Promise.all([
+          api(`${API}?${range}`),
+          api('api/todos')
+        ]);
+        if (viewYear !== loadingYear || viewMonth !== loadingMonth) return; // a newer month was requested
+
+        events = monthEvents;
+        todos = allTodos.filter(t => t.dueDate); // only to-dos with a due date can go on the grid
+        statusEl.textContent = '';
+        render();
+      } catch (err) {
+        if (viewYear !== loadingYear || viewMonth !== loadingMonth) return;
+        statusEl.textContent = err.message;
+        statusEl.className = 'error';
+      }
+    }
+
+    // ---------- Rendering ----------
+
+    // A day's events: all-day ones first, then by start time
+    function byAllDayThenStart(a, b) {
+      if (a.allDay !== b.allDay) return a.allDay ? -1 : 1;
+      return new Date(a.start) - new Date(b.start); // subtracting Dates gives milliseconds: negative = a first
+    }
+
+    // Chip text: "3 PM Lab 8 due", "3:30 PM ...", or just the title for all-day events
+    function eventLabel(event) {
+      if (event.allDay) return event.title;
+      const start = new Date(event.start);
+      // leave the minutes out on the hour: "3 PM" fits a narrow chip better than "3:00 PM"
+      const options = start.getMinutes() === 0 ? { hour: 'numeric' } : { hour: 'numeric', minute: '2-digit' };
+      return `${start.toLocaleTimeString(undefined, options)} ${event.title}`;
+    }
+
+    // Build the grid for viewYear/viewMonth from the events and todos arrays
+    function render() {
+      const layout = monthLayout(viewYear, viewMonth);
+      const today = todayString();
+      gridEl.innerHTML = '';
+
+      for (let i = 0; i < layout.cells; i++) {
+        const dayStart = cellDate(layout.gridStart, i);
+        const dayEnd = cellDate(layout.gridStart, i + 1); // the next midnight
+        const key = dateString(dayStart);                 // 'YYYY-MM-DD', matches to-do due dates
+
+        const cell = document.createElement('div');
+        cell.className = 'cal-day';
+        cell.dataset.date = key;
+        if (dayStart.getMonth() !== viewMonth) cell.classList.add('other-month');
+        if (key === today) cell.classList.add('today');
+
+        const dateEl = document.createElement('div');
+        dateEl.className = 'cal-date';
+        dateEl.textContent = dayStart.getDate();
+        cell.appendChild(dateEl);
+
+        // events that touch this day (multi-day events repeat in each day they cover)
+        const dayEvents = events.filter(e => coversDay(e, dayStart, dayEnd)).sort(byAllDayThenStart);
+        for (const e of dayEvents) {
+          const chip = document.createElement('button');
+          chip.type = 'button';
+          chip.className = 'cal-event';
+          if (e.allDay) chip.classList.add('all-day');
+          chip.dataset.id = e._id;
+          chip.textContent = eventLabel(e);
+          chip.title = e.title; // hover tooltip: the full title, since long ones are cut off with "…"
+          cell.appendChild(chip);
+        }
+
+        // to-dos due this day: read-only links that open the to-do on the to-dos page
+        for (const t of todos.filter(t => t.dueDate === key)) {
+          const link = document.createElement('a');
+          link.className = 'cal-todo';
+          if (t.done) link.classList.add('done');
+          link.href = `todos.html?id=${t._id}`;
+          link.textContent = t.title;
+          link.title = t.title;
+          cell.appendChild(link);
+        }
+
+        gridEl.appendChild(cell);
+      }
+    }
+
+    // ---------- Start ----------
+
+    // Start on ?month= if the URL has a usable one, otherwise on the current month
+    const fromUrl = parseMonthParam(new URLSearchParams(location.search).get('month'));
+    const now = new Date();
+    viewYear = fromUrl ? fromUrl.year : now.getFullYear();
+    viewMonth = fromUrl ? fromUrl.month : now.getMonth();
+    loadMonth();
+
   </script>
 </body>
 </html>
