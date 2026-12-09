@@ -104,7 +104,8 @@ a.todo-open { color: inherit; text-decoration: none; }   /* the home page's rows
 
 /* Filter buttons */
 .filters { display: flex; gap: 6px; margin: 12px 0 4px; }
-.filter.active { background: #222; border-color: #222; color: #fff; }
+.filter.active, .tool.active { background: #222; border-color: #222; color: #fff; }
+.tool-group { display: flex; gap: 4px; }
 
 /* The list and its rows */
 .todo-list { list-style: none; margin: 8px 0 0; padding: 0; display: flex; flex-direction: column; gap: 6px; }
