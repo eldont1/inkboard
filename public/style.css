@@ -56,7 +56,11 @@ input[type="text"], input[type="search"], input[type="date"], textarea {
 
 /* Boards list */
 .list-header { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; margin-bottom: 16px; }
-.list-header h1 { margin: 0 auto 0 0; }
+.list-header h1, .list-header h2 { margin: 0 auto 0 0; }
+
+/* Home page sections */
+.home-section { margin-bottom: 32px; }
+a.todo-open { color: inherit; text-decoration: none; }   /* the home page's rows use a link, not a button */
 .cards { display: grid; grid-template-columns: repeat(auto-fill, minmax(220px, 1fr)); gap: 12px; }
 .card { background: #fff; border: 1px solid #ddd; border-radius: 8px; padding: 12px; }
 .card h2 { font-size: 1.1em; margin: 0 0 4px; word-break: break-word; }

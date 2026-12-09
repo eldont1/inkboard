@@ -14,15 +14,157 @@
   </nav>
   <main>
     <h1>Inkboard</h1>
-    <p id="msg" class="muted">Loading…</p>
-    <p><a href="boards.html">Go to your boards →</a></p>
+
+    <!-- Recent boards: the 5 most recently edited, newest first -->
+    <section class="home-section">
+      <!-- list-header is a flex row: heading on the left, link pushed to the right -->
+      <div class="list-header">
+        <h2>Recent boards</h2>
+        <a href="boards.html">See all boards →</a>
+      </div>
+      <p id="board-status" class="muted">Loading…</p>
+      <div id="cards" class="cards"></div>
+    </section>
+
+    <!-- Up next: the 5 open to-dos due soonest (overdue first, undated last).
+         Rows reuse the to-do page's classes, but the title is a link to
+         todos.html?id=... instead of a panel button. Checking off is the only edit here. -->
+    <section class="home-section">
+      <div class="list-header">
+        <h2>Up next</h2>
+        <a href="todos.html">See all to-dos →</a>
+      </div>
+      <p id="todo-status" class="muted">Loading…</p>
+      <ul id="todo-list" class="todo-list"></ul>
+    </section>
   </main>
+
+  <script src="api.js"></script>
   <script>
-    // Relative URL so it works under /inkboard/ on the server too
-    fetch('api/hello')
-      .then(r => r.json())
-      .then(d => { document.getElementById('msg').textContent = d.message; })
-      .catch(() => { document.getElementById('msg').textContent = 'Could not reach the API'; });
+    const statusEl = document.getElementById('board-status');
+    const cardsEl = document.getElementById('cards');
+    const todoStatusEl = document.getElementById('todo-status');
+    const todoListEl = document.getElementById('todo-list');
+    let upNext = []; // the (up to) 5 to-dos currently shown
+
+    async function loadRecent() {
+      try {
+        const boards = await api('api/boards?limit=5');
+        if (boards.length === 0) statusEl.textContent = 'No boards yet';
+        else statusEl.textContent = '';
+
+        for (const b of boards) {
+          // div card for each recent board
+          const card = document.createElement('div');
+          card.className = 'card';
+
+          // link to go to the board
+          const h2 = document.createElement('h2');
+          const link = document.createElement('a');
+          link.href = `board.html?id=${b._id}`;
+          link.textContent = b.title;
+          h2.appendChild(link);
+
+          // last edited at
+          const edited = document.createElement('div');
+          edited.className = 'muted';
+          edited.textContent = 'Edited ' + new Date(b.updatedAt).toLocaleString();
+
+          card.append(h2, edited);
+          cardsEl.append(card);
+        }
+      } catch (err) {
+        statusEl.textContent = err.message;
+        statusEl.className = 'error';
+      }
+    }
+
+    // ---------- Up next (to-dos) ----------
+
+    // Same rule as the to-do page's sort: undated last, otherwise by due date.
+    // 'YYYY-MM-DD' strings compare correctly as text.
+    function byDueDate(a, b) {
+      if (!a.dueDate && b.dueDate) return 1;
+      if (a.dueDate && !b.dueDate) return -1;
+      return (a.dueDate || '').localeCompare(b.dueDate || '');
+    }
+
+    // Fetch every OPEN to-do, sort here, keep 5.
+    // (Not ?limit= on the server: Mongo sorts missing due dates first,
+    // so a server-side limit could return 5 undated to-dos and skip the overdue ones.)
+    async function loadUpNext() {
+      try {
+        const open = await api('api/todos?done=false');
+        upNext = open.sort(byDueDate).slice(0, 5); // slice(0, 5): the first five items
+        renderUpNext();
+      } catch (err) {
+        todoStatusEl.textContent = err.message;
+        todoStatusEl.className = 'error';
+      }
+    }
+
+    function renderUpNext() {
+      todoListEl.innerHTML = '';
+      todoStatusEl.className = 'muted';
+      todoStatusEl.textContent = upNext.length === 0 ? 'Nothing to do. Nice!' : '';
+
+      const today = todayString();
+      for (const t of upNext) {
+        const li = document.createElement('li');
+        li.className = 'todo-row';
+        li.dataset.id = t._id;
+        if (t.done) li.classList.add('done');
+
+        const checkbox = document.createElement('input');
+        checkbox.type = 'checkbox';
+        checkbox.className = 'todo-check';
+        checkbox.checked = t.done;
+        checkbox.setAttribute('aria-label', `Mark "${t.title}" done`);
+
+        // a link, not a button: editing happens on the to-dos page (its ?id= opens the panel)
+        const link = document.createElement('a');
+        link.className = 'todo-open';
+        link.href = `todos.html?id=${t._id}`;
+
+        const title = document.createElement('span');
+        title.className = 'todo-title';
+        title.textContent = t.title;
+        link.appendChild(title);
+
+        if (t.dueDate) {
+          const due = document.createElement('span');
+          due.className = 'todo-due';
+          due.textContent = formatDate(t.dueDate);
+          if (t.dueDate === today) due.classList.add('today');
+          if (t.dueDate < today && !t.done) due.classList.add('overdue');
+          link.appendChild(due);
+        }
+
+        li.append(checkbox, link);
+        todoListEl.appendChild(li);
+      }
+    }
+
+    // Checking off: same as the to-do page's checkbox listener (event delegation on the list).
+    // A checked row stays in the list (struck through) until the page reloads,
+    // so a mis-click can be undone right away.
+    todoListEl.addEventListener('change', async e => {
+      if (!e.target.matches('.todo-check')) return;
+      const id = e.target.closest('li').dataset.id;
+      const done = e.target.checked;
+      try {
+        const updated = await api(`api/todos/${id}`, { method: 'PUT', body: JSON.stringify({ done }) });
+        upNext = upNext.map(t => t._id === id ? updated : t);
+        renderUpNext();
+      } catch (err) {
+        e.target.checked = !done; // the save failed, so undo the tick
+        todoStatusEl.textContent = err.message;
+        todoStatusEl.className = 'error';
+      }
+    });
+
+    loadRecent();
+    loadUpNext();
   </script>
 </body>
 </html>
