@@ -3,6 +3,7 @@ const mongoose = require('mongoose');
 const Board = require('../models/Board');
 
 const router = express.Router();
+const MAX_LIMIT = 50;
 
 // Reject bad ids before they reach Mongo (otherwise Mongoose throws a CastError).
 // allows for consistent and correct error messages if the id is garbage
@@ -27,9 +28,16 @@ function pickBoardFields(body) {
 // boards list page -- find() with no parameters gives all boards.
 // just the title, creation and update time. loading strokes would cost many times more
 router.get('/', async (req, res) => {
-  const boards = await Board.find() // starts a query, .select and .sort build on it, then runs the query at 'await'
+  let limit;
+  if (req.query.limit !== undefined) {
+    limit = Number(req.query.limit);
+    if (!Number.isInteger(limit) || limit < 1 || limit > MAX_LIMIT) return res.status(400).json({ error: 'Limit must be integer between 1 and 50' });
+  }
+  let query = Board.find() // builds a query, .select, .sort, and .limit build on it
     .select('title createdAt updatedAt')
-    .sort({ updatedAt: -1 }); // descending -- newest first
+    .sort({ updatedAt: -1}); // descending -- newest 
+  if (limit) query = query.limit(limit);
+  const boards = await query;
   res.json(boards); // convert boards array to JSON
 });
 
